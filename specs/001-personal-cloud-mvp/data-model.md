@@ -1,0 +1,158 @@
+# Data Model: Personal Cloud MVP
+
+**Feature**: [spec.md](./spec.md) | **Research**: [research.md](./research.md)
+
+rustycloud keeps two kinds of state:
+
+1. **The filesystem is the source of truth for files.** There is no file index table. Listings,
+   sizes, modification times and ETags come from the disk on every request, so files changed
+   outside rustycloud show up immediately (spec edge case, Principle III).
+2. **SQLite (`<data_dir>/rustycloud.db`) holds everything else**: accounts, credentials, sessions
+   and trash bookkeeping.
+
+## On-disk layout
+
+```text
+<data_dir>/
+├── rustycloud.db                 # SQLite metadata (WAL mode)
+└── users/
+    └── <username>/
+        ├── files/                # the user's files, exactly as they see them (FR-006)
+        ├── trash/                # trashed items, each renamed to <trash_entry.id>
+        └── uploads/              # in-progress uploads (<uuid>.part), same filesystem as files/
+```
+
+- `files/`, `trash/` and `uploads/` are opened as cap-std `Dir` capabilities (research R3).
+  Nothing outside them is reachable through a user's requests.
+- `uploads/` must be on the same filesystem as `files/` so commits are atomic `rename`s. Stale
+  `.part` files older than 24 h are removed at startup.
+- A user's directory is created when the account is created and removed when it is deleted.
+
+## Entities
+
+### User (`users`)
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | INTEGER PK | auto-increment |
+| `username` | TEXT UNIQUE NOT NULL | `^[a-z0-9][a-z0-9._-]{0,31}$`, immutable (it names the on-disk directory) |
+| `password_hash` | TEXT NOT NULL | Argon2id PHC string (R6) |
+| `role` | TEXT NOT NULL | `admin` or `user` |
+| `enabled` | INTEGER NOT NULL | 1 or 0, default 1 |
+| `quota_bytes` | INTEGER NULL | NULL = unlimited, otherwise > 0 (FR-016) |
+| `created_at` | TEXT NOT NULL | RFC 3339 UTC |
+| `updated_at` | TEXT NOT NULL | RFC 3339 UTC |
+
+**Validation and invariants**
+
+- Password length 10–256 characters (R6).
+- At least one enabled `admin` must always exist. Disabling, deleting or demoting the last one is
+  refused (spec edge case "Last administrator").
+- The first user ever created (via setup, R8) is an `admin`.
+- `used_bytes` is **not** stored. It is derived from the in-memory usage counter (R12) and
+  covers `files/` plus `trash/`.
+
+**State transitions**
+
+```text
+            create (admin)                 disable (admin)
+  (none) ───────────────▶ enabled ───────────────────────▶ disabled
+                            ▲  │                             │
+                            │  └──── delete (admin, confirm) │
+                            │              ▼                 │
+                            │          (deleted) ◀───────────┘ delete (admin, confirm)
+                            └──────── re-enable (admin) ─────┘
+```
+
+- **disable**: all sessions deleted. App passwords are kept but rejected while disabled. Files
+  are untouched (Story 3, scenario 4).
+- **delete**: requires confirmation by retyping the username. Removes sessions, app passwords,
+  trash rows and `users/<username>/`.
+- **password reset** (admin or CLI) and **password change** (self): update `password_hash` and
+  delete every session of that user. A self-service change keeps the current session.
+
+### Session (`sessions`)
+
+| Field | Type | Rules |
+|---|---|---|
+| `token_hash` | BLOB PK | SHA-256 of the 256-bit random cookie token |
+| `user_id` | INTEGER NOT NULL FK → users ON DELETE CASCADE | |
+| `created_at` | TEXT NOT NULL | |
+| `last_seen_at` | TEXT NOT NULL | updated at most once per minute |
+| `expires_at` | TEXT NOT NULL | `last_seen_at` + 14 days (sliding) |
+
+Index: `(user_id)` for "end all sessions of user" (FR-015). Expired rows are purged hourly.
+
+### App password (`app_passwords`)
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `user_id` | INTEGER NOT NULL FK → users ON DELETE CASCADE | |
+| `name` | TEXT NOT NULL | 1–64 chars, e.g. "Laptop – Dolphin" |
+| `token_hash` | BLOB UNIQUE NOT NULL | SHA-256 of the generated secret (R6) |
+| `created_at` | TEXT NOT NULL | |
+| `last_used_at` | TEXT NULL | updated at most every 5 minutes |
+
+- The secret is returned exactly once, at creation.
+- Lookup on WebDAV Basic auth: `token_hash = sha256(password)` **and** the row's user matches the
+  Basic username **and** the user is enabled.
+- Revocation deletes the row (FR-011, Story 2 scenario 4).
+
+### File / Folder (filesystem, not a table)
+
+Exposed through the API and WebDAV as an **Entry**:
+
+| Field | Source |
+|---|---|
+| `name` | directory entry name (any Unicode except `/` and NUL, max 255 bytes, not `.`/`..`) |
+| `path` | `/`-separated path relative to `files/`, starting with `/` |
+| `kind` | `file` or `folder` |
+| `size` | file length in bytes (folders: omitted) |
+| `modified` | mtime, RFC 3339 |
+| `etag` | `<len hex>-<mtime µs hex>` (same algorithm dav-server uses, R1.4) |
+
+Writes go to `uploads/<uuid>.part` and are atomically renamed into place on completion. Errors
+or aborts remove the `.part` file (edge cases "Disk full", "Interrupted upload").
+
+### Trash entry (`trash_entries`)
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | TEXT PK | UUID v4, also the item's name inside `trash/` |
+| `user_id` | INTEGER NOT NULL FK → users ON DELETE CASCADE | |
+| `original_path` | TEXT NOT NULL | path relative to `files/` at deletion time |
+| `kind` | TEXT NOT NULL | `file` or `folder` |
+| `size_bytes` | INTEGER NOT NULL | total size (recursive for folders) at deletion |
+| `deleted_at` | TEXT NOT NULL | |
+
+Derived: `expires_at = deleted_at + trash_retention_days` (default 30, FR-007).
+
+**State transitions**
+
+```text
+  item in files/ ──delete──▶ in trash ──restore──▶ item in files/ (original path, or "… (restored)")
+                               │
+                               ├──purge (expired, hourly)──▶ gone
+                               └──delete permanently / empty trash──▶ gone
+```
+
+## In-memory state (not persisted)
+
+| State | Purpose | Lifetime |
+|---|---|---|
+| Usage counters (`user_id → bytes`) | quota checks (R12) | rebuilt at start, rescanned every 6 h |
+| Failed-login limiters (per IP, per username) | throttling (R7) | process |
+| WebDAV locks (`MemLs`) | LOCK/UNLOCK (R1.5) | process |
+| Setup token | first-run admin creation (R8) | until setup completes |
+
+## Requirement traceability
+
+| Requirement | Where it lives |
+|---|---|
+| FR-006, SC-007 | on-disk layout, `files/` |
+| FR-007 | `trash_entries` + `trash/` |
+| FR-011 | `app_passwords` |
+| FR-012 | ETag on Entry + conditional headers |
+| FR-013–FR-017 | `users`, `sessions`, usage counters |
+| FR-022 | export of `users`, `app_passwords` (no secrets), `trash_entries` (contracts/export.schema.json) |

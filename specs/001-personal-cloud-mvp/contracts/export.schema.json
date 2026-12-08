@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rustycloud.invalid/schemas/export-v1.json",
+  "title": "rustycloud metadata export, version 1",
+  "description": "Output of `rustycloud export` (FR-022). User files themselves are not included: they are plain files under <data_dir>/users/<username>/files/.",
+  "type": "object",
+  "required": ["format", "version", "exported_at", "users"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "rustycloud-export" },
+    "version": { "const": 1 },
+    "exported_at": { "type": "string", "format": "date-time" },
+    "users": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/user" }
+    }
+  },
+  "$defs": {
+    "user": {
+      "type": "object",
+      "required": ["username", "role", "enabled", "quota_bytes", "created_at", "files_dir", "app_passwords", "trash"],
+      "additionalProperties": false,
+      "properties": {
+        "username": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$" },
+        "role": { "enum": ["admin", "user"] },
+        "enabled": { "type": "boolean" },
+        "quota_bytes": { "type": ["integer", "null"], "minimum": 1 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "files_dir": {
+          "type": "string",
+          "description": "Path of the user's files relative to data_dir, e.g. users/alice/files"
+        },
+        "password_hash": {
+          "type": "string",
+          "description": "Argon2id PHC string. Present only with --include-credentials."
+        },
+        "app_passwords": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "created_at", "last_used_at"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "created_at": { "type": "string", "format": "date-time" },
+              "last_used_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        },
+        "trash": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["original_path", "kind", "size_bytes", "deleted_at", "stored_at"],
+            "additionalProperties": false,
+            "properties": {
+              "original_path": { "type": "string" },
+              "kind": { "enum": ["file", "folder"] },
+              "size_bytes": { "type": "integer", "minimum": 0 },
+              "deleted_at": { "type": "string", "format": "date-time" },
+              "stored_at": {
+                "type": "string",
+                "description": "Location of the trashed item relative to data_dir, e.g. users/alice/trash/<uuid>"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

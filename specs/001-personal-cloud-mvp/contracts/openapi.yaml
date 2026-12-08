@@ -1,0 +1,657 @@
+openapi: 3.1.0
+info:
+  title: rustycloud web API
+  version: 1.0.0
+  description: |
+    JSON API used by the rustycloud web interface. Third-party clients use WebDAV instead
+    (see webdav.md).
+
+    Conventions:
+    - Authentication is a session cookie (`rc_session`) unless marked public.
+    - State-changing requests must be same-origin (Origin / Sec-Fetch-Site check); cross-site
+      requests get 403 `csrf_rejected`.
+    - `{path}` is a file path relative to the user's root, with each segment percent-encoded,
+      e.g. `/api/v1/tree/Photos/2026/beach%20day.jpg`. An empty path means the root.
+    - Timestamps are RFC 3339 UTC strings.
+    - Errors use the `Error` schema with a stable machine-readable `code`.
+servers:
+  - url: /api/v1
+
+security:
+  - session: []
+
+tags:
+  - name: setup
+  - name: session
+  - name: account
+  - name: files
+  - name: trash
+  - name: admin
+
+paths:
+  /setup:
+    get:
+      tags: [setup]
+      summary: Whether first-run setup is still required
+      security: []
+      responses:
+        "200":
+          description: Setup status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [required]
+                properties:
+                  required: { type: boolean }
+    post:
+      tags: [setup]
+      summary: Create the first administrator (needs the one-time token printed in the server log)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, username, password]
+              properties:
+                token: { type: string }
+                username: { $ref: "#/components/schemas/Username" }
+                password: { $ref: "#/components/schemas/Password" }
+      responses:
+        "201":
+          description: Administrator created and signed in
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SessionCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "403": { description: "Wrong token (`setup_token_invalid`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Setup already completed (`setup_done`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /session:
+    post:
+      tags: [session]
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SessionCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { description: "Wrong credentials or disabled account (`invalid_credentials`, deliberately indistinguishable)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [session]
+      summary: Sign out (deletes this session)
+      responses:
+        "204": { description: Signed out }
+
+  /me:
+    get:
+      tags: [account]
+      summary: Current user, role and storage usage
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /me/password:
+    put:
+      tags: [account]
+      summary: Change own password (ends all other sessions)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { $ref: "#/components/schemas/Password" }
+      responses:
+        "204": { description: Password changed }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "403": { description: "Current password wrong (`invalid_credentials`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /me/app-passwords:
+    get:
+      tags: [account]
+      summary: List app passwords (secrets are never returned here)
+      responses:
+        "200":
+          description: App passwords
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AppPassword" }
+    post:
+      tags: [account]
+      summary: Create an app password for a device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "201":
+          description: Created. `secret` is shown only in this response.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AppPassword"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, example: "k3j9q-x8m2p-a7c4d-z5w1e-h6t0r-b2n8v" }
+
+  /me/app-passwords/{id}:
+    delete:
+      tags: [account]
+      summary: Revoke an app password
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tree/{path}:
+    get:
+      tags: [files]
+      summary: List a folder, or get one file's metadata
+      parameters:
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "200":
+          description: Folder listing or file entry
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Listing"
+                  - $ref: "#/components/schemas/Entry"
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /content/{path}:
+    get:
+      tags: [files]
+      summary: Download a file (supports a single byte Range)
+      parameters:
+        - $ref: "#/components/parameters/Path"
+        - { name: Range, in: header, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: |
+            File bytes. Always sent with `Content-Disposition: attachment`,
+            `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and an `ETag`.
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "206": { description: Partial content }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "416": { description: Range not satisfiable }
+    put:
+      tags: [files]
+      summary: Upload (create or replace) a file, streaming the request body
+      description: |
+        Missing parent folders are created (folder uploads). The body is written to a
+        temporary file and atomically moved into place only when complete.
+      parameters:
+        - $ref: "#/components/parameters/Path"
+        - name: conflict
+          in: query
+          required: false
+          description: What to do if a file already exists at the path (FR-008).
+          schema: { type: string, enum: [fail, replace, keep_both], default: fail }
+        - name: If-Match
+          in: header
+          required: false
+          description: Only replace if the current ETag matches (stale-write protection, FR-012).
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "201":
+          description: Created. With `keep_both`, `name` may be "name (1).ext".
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "200":
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "409":
+          description: Exists and `conflict=fail` (`already_exists`). Includes the existing entry.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      existing: { $ref: "#/components/schemas/Entry" }
+        "412": { description: "ETag mismatch (`precondition_failed`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "413": { $ref: "#/components/responses/QuotaExceeded" }
+        "507": { description: "Server disk full (`insufficient_storage`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /folders:
+    post:
+      tags: [files]
+      summary: Create a folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { $ref: "#/components/schemas/FilePath" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "409": { description: "Something already exists at that path (`already_exists`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /move:
+    post:
+      tags: [files]
+      summary: Move or rename a file or folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransferRequest" }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Destination exists (`already_exists`) or is inside the source (`invalid_destination`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /copy:
+    post:
+      tags: [files]
+      summary: Copy a file or folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransferRequest" }
+      responses:
+        "201":
+          description: Copied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Destination exists or is inside the source", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "413": { $ref: "#/components/responses/QuotaExceeded" }
+
+  /delete:
+    post:
+      tags: [files]
+      summary: Move files or folders to the trash
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths:
+                  type: array
+                  minItems: 1
+                  items: { $ref: "#/components/schemas/FilePath" }
+      responses:
+        "200":
+          description: Per-item result (partial success is possible)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [trashed, failed]
+                properties:
+                  trashed:
+                    type: array
+                    items: { $ref: "#/components/schemas/TrashEntry" }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, error]
+                      properties:
+                        path: { $ref: "#/components/schemas/FilePath" }
+                        error: { $ref: "#/components/schemas/Error" }
+
+  /archive:
+    get:
+      tags: [files]
+      summary: Download a folder or several items as one streamed ZIP (store mode, ZIP64)
+      parameters:
+        - { name: dir, in: query, required: true, schema: { $ref: "#/components/schemas/FilePath" }, description: "Folder that contains the selected items" }
+        - { name: name, in: query, required: false, schema: { type: array, items: { type: string } }, style: form, explode: true, description: "Item names inside `dir`; omit to archive the whole folder" }
+      responses:
+        "200":
+          description: "ZIP stream with `Content-Disposition: attachment`"
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /trash:
+    get:
+      tags: [trash]
+      summary: List trash entries
+      responses:
+        "200":
+          description: Trash
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TrashEntry" }
+    delete:
+      tags: [trash]
+      summary: Empty the trash (permanent)
+      responses:
+        "204": { description: Emptied }
+
+  /trash/{id}:
+    delete:
+      tags: [trash]
+      summary: Permanently delete one trash entry
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /trash/{id}/restore:
+    post:
+      tags: [trash]
+      summary: Restore to the original path (or "name (restored)" if taken)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/QuotaExceeded" }
+
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: List accounts with usage (admin only)
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminUser" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin]
+      summary: Create an account (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { $ref: "#/components/schemas/Username" }
+                password: { $ref: "#/components/schemas/Password" }
+                role: { type: string, enum: [admin, user], default: user }
+                quota_bytes: { type: [integer, "null"], minimum: 1 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "Username taken (`already_exists`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /admin/users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [admin]
+      summary: Enable/disable, change role or storage limit (admin only)
+      description: Disabling ends all sessions. The last enabled admin cannot be disabled or demoted (`last_admin`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                role: { type: string, enum: [admin, user] }
+                quota_bytes: { type: [integer, "null"], minimum: 1 }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`last_admin`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [admin]
+      summary: Delete an account and all its files (admin only, needs confirmation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm_username]
+              properties:
+                confirm_username: { type: string }
+      responses:
+        "204": { description: Deleted }
+        "400": { description: "Confirmation does not match (`confirmation_mismatch`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "`last_admin`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /admin/users/{id}/password:
+    post:
+      tags: [admin]
+      summary: Reset a user's password (ends all their sessions)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                new_password: { $ref: "#/components/schemas/Password" }
+      responses:
+        "204": { description: Reset }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: rc_session
+
+  headers:
+    SessionCookie:
+      description: "`rc_session=<token>; HttpOnly; SameSite=Lax; Path=/` (+ `Secure` when public_url is https)"
+      schema: { type: string }
+
+  parameters:
+    Path:
+      name: path
+      in: path
+      required: true
+      description: Percent-encoded path segments relative to the user's root (may be empty).
+      schema: { type: string }
+
+  schemas:
+    Username:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{0,31}$"
+    Password:
+      type: string
+      minLength: 10
+      maxLength: 256
+    FilePath:
+      type: string
+      description: "`/`-separated path relative to the user's root, starting with `/`. No `.`/`..` segments, no NUL, segments ≤ 255 bytes, total ≤ 4096 bytes."
+      example: /Photos/2026/beach day.jpg
+    Entry:
+      type: object
+      required: [name, path, kind, modified, etag]
+      properties:
+        name: { type: string }
+        path: { $ref: "#/components/schemas/FilePath" }
+        kind: { type: string, enum: [file, folder] }
+        size: { type: integer, description: "Bytes; files only" }
+        modified: { type: string, format: date-time }
+        etag: { type: string }
+    Listing:
+      type: object
+      required: [folder, entries]
+      properties:
+        folder: { $ref: "#/components/schemas/Entry" }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/Entry" }
+    TransferRequest:
+      type: object
+      required: [from, to]
+      properties:
+        from: { $ref: "#/components/schemas/FilePath" }
+        to: { $ref: "#/components/schemas/FilePath" }
+        conflict: { type: string, enum: [fail, replace, keep_both], default: fail }
+    TrashEntry:
+      type: object
+      required: [id, name, original_path, kind, size, deleted_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        original_path: { $ref: "#/components/schemas/FilePath" }
+        kind: { type: string, enum: [file, folder] }
+        size: { type: integer }
+        deleted_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    Me:
+      type: object
+      required: [id, username, role, used_bytes]
+      properties:
+        id: { type: integer }
+        username: { $ref: "#/components/schemas/Username" }
+        role: { type: string, enum: [admin, user] }
+        quota_bytes: { type: [integer, "null"] }
+        used_bytes: { type: integer }
+    AdminUser:
+      allOf:
+        - $ref: "#/components/schemas/Me"
+        - type: object
+          required: [enabled, created_at]
+          properties:
+            enabled: { type: boolean }
+            created_at: { type: string, format: date-time }
+    AppPassword:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable code.
+          enum:
+            - unauthenticated
+            - forbidden
+            - csrf_rejected
+            - invalid_credentials
+            - rate_limited
+            - invalid_request
+            - invalid_path
+            - not_found
+            - already_exists
+            - invalid_destination
+            - precondition_failed
+            - quota_exceeded
+            - insufficient_storage
+            - last_admin
+            - confirmation_mismatch
+            - setup_token_invalid
+            - setup_done
+            - internal
+        message: { type: string, description: Human-readable, safe to display }
+
+  responses:
+    Unauthenticated:
+      description: "`unauthenticated`"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: "`forbidden` (e.g. non-admin calling /admin)"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: "`not_found`"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Invalid:
+      description: "`invalid_request` / `invalid_path` with a message naming the field"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    RateLimited:
+      description: "`rate_limited`, with a `Retry-After` header"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    QuotaExceeded:
+      description: "`quota_exceeded`. The message states used and limit, e.g. \"9.8 GB of 10 GB used\"."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }

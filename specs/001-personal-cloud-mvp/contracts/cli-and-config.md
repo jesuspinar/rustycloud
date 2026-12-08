@@ -1,0 +1,85 @@
+# Contract: Command line and configuration
+
+Implements FR-014 (first-run setup), FR-021 (single program, one config file), FR-022 (export)
+and FR-023 (no telemetry).
+
+## Command line
+
+```text
+rustycloud [--config <FILE>] [COMMAND]
+
+Commands:
+  serve                          Run the server (default when no command is given)
+  export [--output <FILE>] [--include-credentials]
+                                 Write all account, app-password and trash metadata as JSON
+                                 (contracts/export.schema.json) to FILE or stdout
+  admin reset-password <USERNAME> [--password-stdin]
+                                 Set a new password for USERNAME and end their sessions.
+                                 Prompts twice on a TTY, or reads one line from stdin.
+                                 Recovery path for a locked-out administrator.
+  --version, --help
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Runtime error (message on stderr) |
+| 2 | Usage or configuration error (invalid key, unreadable file, bad value) |
+
+- `export` and `admin` commands work while the server is running (SQLite WAL).
+- `--include-credentials` adds Argon2id password hashes (PHC strings) for migration. App-password
+  hashes are never exported.
+
+## Startup behavior (`serve`)
+
+1. Load configuration (below). Invalid configuration → exit 2 with the offending key named.
+2. Create `data_dir` if missing, open or create `rustycloud.db`, apply pending migrations
+   automatically (Principle II).
+3. Reconcile trash rows with `users/*/trash/`, remove stale `uploads/*.part` (> 24 h), start the
+   usage scan in the background.
+4. If no user exists, log (level WARN, always shown):
+   `First-run setup: open <public_url or http://<listen>>/setup?token=<token>`.
+5. If `public_url` is unset or not `https://`, log a WARN recommending HTTPS (see quickstart).
+6. Serve until SIGINT/SIGTERM, then finish in-flight requests for up to 10 s.
+
+## Configuration
+
+Sources, later overriding earlier:
+
+1. Built-in defaults
+2. TOML file: `--config <FILE>`, else `$RUSTYCLOUD_CONFIG`, else `./rustycloud.toml`, else
+   `/etc/rustycloud/rustycloud.toml`. Running without any file is allowed.
+3. Environment variables `RUSTYCLOUD_<KEY>`, with `__` for nesting (e.g. `RUSTYCLOUD_LOG__LEVEL=debug`)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `listen` | socket address | `"0.0.0.0:8080"` | Address and port to bind |
+| `data_dir` | path | `"./data"` | Database and user files (data-model.md layout) |
+| `public_url` | URL | unset | External URL. Enables `Secure` cookies when `https`. Used in log hints. |
+| `trusted_proxies` | list of IPs/CIDRs | `[]` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` are trusted |
+| `trash_retention_days` | integer ≥ 1 | `30` | FR-007 |
+| `log.level` | `error`…`trace` | `"info"` | Log verbosity (`RUST_LOG` syntax also accepted) |
+| `log.format` | `text` or `json` | `"text"` | Structured log output to stdout |
+
+Example `rustycloud.toml`:
+
+```toml
+listen = "127.0.0.1:8080"
+data_dir = "/var/lib/rustycloud"
+public_url = "https://cloud.example.com"
+trusted_proxies = ["127.0.0.1"]
+
+[log]
+format = "json"
+```
+
+There is deliberately **no** setting for telemetry, update checks or remote calls (FR-023):
+rustycloud makes no outbound network connections.
+
+## HTTP surface outside `/api` and `/dav`
+
+| Path | Auth | Purpose |
+|---|---|---|
+| `GET /healthz` | public | `200 ok` when the DB is reachable, otherwise `503`. No version or user data. |
+| `GET /assets/*` | public | Embedded frontend bundle (contains no user data) |
+| `GET /*` (other) | public | SPA `index.html`. The app redirects to `/login` when `/api/v1/me` returns 401. |
