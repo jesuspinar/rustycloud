@@ -120,8 +120,9 @@ clear message.
   the storage directory, outside rustycloud, are reflected in rustycloud the next time that
   folder is viewed.
 - **Unusual file names**: Names with spaces, accents, emoji, or characters that some operating
-  systems disallow are stored and listed exactly as uploaded. Names a client cannot represent
-  are rejected with a clear error instead of being silently changed.
+  systems disallow are stored and listed exactly as uploaded. Names the server cannot store
+  (empty, `.` or `..`, containing `/` or a NUL character, or longer than 255 bytes) are rejected
+  with an error that says which rule the name breaks, instead of being silently changed.
 - **Path manipulation**: Requests that try to escape the user's storage area (e.g. `../`
   sequences, symbolic links pointing outside it) are refused and logged.
 - **Repeated failed sign-ins**: After repeated failed sign-in attempts, further attempts from that
@@ -193,8 +194,8 @@ clear message.
   health-check endpoint, and the web app's static files, which are the same for every visitor.
   None of these may expose user data.
 - **FR-019**: The system MUST limit repeated failed sign-in attempts and record them.
-- **FR-020**: The system MUST NOT record passwords, app passwords, session tokens or file
-  contents in its logs.
+- **FR-020**: The system MUST NOT record passwords, app passwords, session tokens, the
+  first-run setup secret or file contents in its logs.
 
 **Operations**
 

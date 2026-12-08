@@ -37,8 +37,11 @@ Commands:
    automatically (Principle II).
 3. Reconcile trash rows with `users/*/trash/`, remove stale `uploads/*.part` (> 24 h), start the
    usage scan in the background.
-4. If no user exists, log (level WARN, always shown):
-   `First-run setup: open <public_url or http://<listen>>/setup?token=<token>`.
+4. If no user exists, generate the setup token, write it to `<data_dir>/setup-token` (mode
+   `0600`, replacing any earlier file) and log (level WARN, always shown):
+   `First-run setup: open <public_url or http://<listen>>/setup and enter the token from <data_dir>/setup-token`.
+   The token itself is never logged (Principle IV, research R8). The file is deleted when setup
+   completes.
 5. If `public_url` is unset or not `https://`, log a WARN recommending HTTPS (see quickstart).
 6. Serve until SIGINT/SIGTERM, then finish in-flight requests for up to 10 s.
 
@@ -57,7 +60,6 @@ Sources, later overriding earlier:
 | `data_dir` | path | `"./data"` | Database and user files (data-model.md layout) |
 | `public_url` | URL | unset | External URL. When `https`, forces `Secure` cookies (they are also set automatically for browsers on HTTPS, research R6). Used in log hints. |
 | `trusted_proxies` | list of IPs/CIDRs | `[]` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` are trusted. Set it behind a reverse proxy, or all clients share the proxy's IP for sign-in throttling (research R7). |
-| `trash_retention_days` | integer ≥ 1 | `30` | FR-007 |
 | `log.level` | `error`…`trace` | `"info"` | Log verbosity (`RUST_LOG` syntax also accepted) |
 | `log.format` | `text` or `json` | `"text"` | Structured log output to stdout |
 

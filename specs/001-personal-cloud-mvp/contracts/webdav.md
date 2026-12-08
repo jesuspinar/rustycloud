@@ -24,7 +24,7 @@ Example client URLs: `davs://cloud.example.com/dav/` (GNOME/KDE), `https://cloud
 | `OPTIONS` | `DAV: 1, 2`. Lists the allowed methods. |
 | `PROPFIND` | `Depth: 0` or `1`. `Depth: infinity` → `403` (`propfind-finite-depth`). Live properties: `resourcetype`, `getcontentlength`, `getlastmodified`, `getetag`, `getcontenttype`, `creationdate`, `displayname`, `supportedlock`, `lockdiscovery`, `quota-used-bytes`, `quota-available-bytes` (RFC 4331). |
 | `GET` / `HEAD` | File content with `ETag`, `Last-Modified`, single `Range`. Responses add `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. Collections → `405` (no HTML autoindex). |
-| `PUT` | Streams to `uploads/<uuid>.part`, then atomically renames on completion. Honors `If-Match`, `If-None-Match: *` and the `If:` header (`412` on mismatch, FR-012). `X-OC-Mtime` sets the mtime. Partial updates (`Content-Range`, `X-Update-Range`) → `501`. Over quota → `507` (only the size difference counts when overwriting). Parent missing → `409`. Overwriting replaces the content, which is not kept (data-model.md "Replacing an existing item"). |
+| `PUT` | Streams to `uploads/<uuid>.part`, then atomically renames on completion. Honors `If-Match`, `If-None-Match: *` and the `If:` header (`412` on mismatch, FR-012). `If-Match` and `If-None-Match: *` are checked again at commit, so two concurrent PUTs with the same `If-Match` cannot both land (data-model.md "Committing a write", research R1.8). `X-OC-Mtime` sets the mtime before the commit. The response `ETag` is the committed version's. Partial updates (`Content-Range`, `X-Update-Range`) → `501`. Over quota → `507` (only the size difference counts when overwriting). Parent missing → `409`. Overwriting replaces the content, which is not kept (data-model.md "Replacing an existing item"). |
 | `MKCOL` | Creates a folder. Exists → `405`. Parent missing → `409`. |
 | `DELETE` | **Handled by rustycloud, not dav-server** (research R1.3): checks locks on the target and its descendants (`423 Locked` unless the `If:` header carries the token), then moves the whole item to trash in one rename. `204`. |
 | `COPY` | `Depth: 0`/`infinity`, `Overwrite: T/F` (`412` when `F` and destination exists). Quota checked per file (`507`). A replaced destination goes to trash first. |
@@ -38,9 +38,11 @@ Example client URLs: `davs://cloud.example.com/dav/` (GNOME/KDE), `https://cloud
   research R3). Requests for paths outside, including via `..` or escaping symlinks, → `403` and
   a `security.path_rejected` log event (SC-009).
 - **Atomic writes**: a client never observes a partially written file under its final name.
-- **ETag stability**: the ETag changes whenever size or mtime changes, including edits made
-  directly on disk.
-- **Deletes are recoverable** for `trash_retention_days` (FR-007). Clients cannot list the trash
+- **ETags**: `<ino>-<len>-<ctime ns>` (data-model.md Entry.etag), the same value the web API
+  reports. Every write through rustycloud changes it (new inode), and so does any edit made
+  directly on disk (ctime). A client cannot reproduce an old ETag, for example with
+  `X-OC-Mtime`, because it cannot set ctime.
+- **Deletes are recoverable** for 30 days (FR-007). Clients cannot list the trash
   over WebDAV; it is managed in the web UI.
 
 ## Conformance

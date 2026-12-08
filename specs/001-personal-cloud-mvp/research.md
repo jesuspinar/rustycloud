@@ -8,12 +8,14 @@ behavior was verified by reading their published source.
 ## R1. WebDAV implementation
 
 - **Decision**: `dav-server` 0.12 mounted in axum at `/dav/`, with our own filesystem
-  implementing its `GuardedFileSystem<AuthUser>` trait. The request handler passes the
-  authenticated user via `DavHandler::handle_guarded(req, principal, user)`, so one filesystem
-  instance serves every user and each call knows whose files it touches.
+  implementing its `GuardedFileSystem<DavCtx>` trait. The request handler passes a per-request
+  `DavCtx` (the authenticated user, plus the PUT preconditions of finding 8) via
+  `DavHandler::handle_guarded(req, principal, ctx)`, so one filesystem instance serves every
+  user and each call knows whose files it touches.
 - **Rationale**: dav-server is the maintained fork of `webdav-handler`, ships an axum example,
   and already implements PROPFIND/PROPPATCH, COPY/MOVE, LOCK/UNLOCK, `If-Match`/`If-None-Match`
-  and the `If:` header (412 on stale writes, satisfying FR-012), Range GETs, `X-OC-Mtime`, Win32
+  and the `If:` header (412 on stale writes; with the commit-time re-check of finding 8 this
+  satisfies FR-012), Range GETs, `X-OC-Mtime`, Win32
   timestamp properties, and RFC 4331 quota properties. It also has optional CalDAV/CardDAV
   features that a future calendar and contacts spec can use. A custom
   `GuardedFileSystem` keeps path safety, quota and trash in our storage core (R3) instead of
@@ -36,8 +38,16 @@ behavior was verified by reading their published source.
    axum handles `DELETE` on `/dav/*` itself. It checks locks against the same shared `MemLs`,
    then moves the whole item to trash in one rename (R5), and returns `204`. All other methods
    go to dav-server.
-4. **ETag** = `<len hex>-<mtime µs hex>` (from `DavMetaData::etag`), derived from on-disk
-   metadata. It works for files changed outside rustycloud, too.
+4. **ETag**: dav-server's default `DavMetaData::etag` is `<len hex>-<mtime µs hex>`. Two
+   same-size writes within the timestamp granularity, or a client setting the mtime with
+   `X-OC-Mtime`, would give different content the same ETag, so a stale `If-Match` would pass.
+   **Decision**: our `DavMetaData` implements `etag()` with the storage core's single ETag
+   function, which the web API also uses: `<ino hex>-<len hex>-<ctime ns hex>` (data-model.md
+   Entry.etag). Every rustycloud write renames a new file into place, so the inode changes, and
+   no client can set ctime. Commits to a path are serialized (finding 8), so a version never
+   shares its inode with the version it replaces. Matching an older version would also need the
+   same size and the same ctime. The ETag is still derived from on-disk metadata, so it changes
+   for files edited outside rustycloud, too.
 5. **Locking**: `MemLs` (in-memory, real lock semantics). macOS Finder and Windows Explorer need
    class-2 locking to mount read-write. Locks are lost on restart, which is acceptable.
 6. **Dead properties**: our filesystem returns `have_props = false`, so PROPPATCH of arbitrary
@@ -45,6 +55,19 @@ behavior was verified by reading their published source.
    `set_modified` regardless. Storing dead properties (e.g. in xattrs) is deferred.
 7. **Depth: infinity** PROPFIND stays disabled (dav-server default) to avoid expensive full-tree
    scans.
+8. **PUT preconditions are checked before the body is read.** `handle_put` evaluates
+   `If-Match` / `If-None-Match`, opens the file, streams the body and only then calls `flush()`.
+   Two PUTs carrying the same `If-Match` would both pass, and the later rename would silently
+   replace the earlier write (FR-012, SC-008). **Decision**: the commit re-checks the
+   precondition under the user's commit lock, just before the rename (data-model.md "Committing
+   a write"). The `/dav` handler copies the request's `If-Match` and `X-OC-Mtime` into `DavCtx`.
+   `If-Match: *` and `If-None-Match: *` arrive as open options. When the re-check fails,
+   `flush()` fails. dav-server maps file-system errors to `405` or `500`, so `DavFile` records the
+   failure in `DavCtx` and the handler answers `412`. dav-server also applies `X-OC-Mtime` and
+   reads the response `ETag` by path after `flush()`, where a concurrent commit could slip in.
+   So `DavFile` sets the mtime on the temp file before the rename, `set_modified` skips the path
+   this request just committed, and the handler sets the response `ETag` to the committed
+   version's.
 
 ## R2. HTTP stack and middleware
 
@@ -95,8 +118,9 @@ behavior was verified by reading their published source.
   `trash_entries` row stores the original path, kind, size and deletion time. Order of
   operations: insert the row, create the empty folder `trash/<uuid>`, rename the item into it,
   and on failure remove the folder and the row. At startup a reconcile pass removes rows whose
-  item is gone and logs orphans. A background task purges entries older than
-  `trash_retention_days` (default 30, FR-007) every hour.
+  item is gone and logs orphans. A background task purges entries older than 30 days (FR-007)
+  every hour. The period is fixed in v1 (spec Assumptions). Tests move time forward with the
+  `Clock` instead of a setting.
 - Restore moves the item back and removes the empty `trash/<uuid>` folder. If the original path
   is taken, it is restored as `name (restored).ext`. Missing parent folders are recreated.
   Restoring never changes quota usage, because trashed items are already counted (R12).
@@ -126,9 +150,10 @@ behavior was verified by reading their published source.
   `rc_session` with `HttpOnly; SameSite=Lax; Path=/`. `Secure` is added automatically when the
   browser is on HTTPS: the `Origin` header of the sign-in or setup request is `https://…`
   (true behind any TLS reverse proxy, with no configuration), or `public_url` is `https://…`.
-  On plain HTTP it is left off, because browsers drop `Secure` cookies there and sign-in would
-  fail (recorded exception, plan.md Complexity Tracking). 14-day sliding expiry. Password
-  change, admin reset and disable delete the user's sessions (FR-015).
+  On plain HTTP it is left off, because browsers drop `Secure` cookies there (except on
+  `localhost`) and sign-in would fail. Constitution v1.0.2 (Principle IV) states this rule. The
+  server also logs a WARN at startup when `public_url` is not `https`. 14-day sliding expiry.
+  Password change, admin reset and disable delete the user's sessions (FR-015).
 - **CSRF**: `SameSite=Lax` plus an `Origin`/`Sec-Fetch-Site` check that rejects cross-site
   state-changing `/api` requests.
 - **Rationale**: Meets Principle IV while staying fast on low-power hardware.
@@ -162,13 +187,19 @@ behavior was verified by reading their published source.
 ## R8. First-run setup (no default credentials)
 
 - **Decision**: When the database has no users at startup, the server generates a one-time
-  setup token and logs `Open <url>/setup?token=…`. The web setup page needs that token to create
-  the administrator (FR-014). The token lives only in memory and is regenerated on each start
-  until setup completes.
-- **Rationale**: Someone who finds the server before its owner cannot claim it (Principle IV),
-  and setup still takes one browser step (SC-001).
+  setup token (256 bits, base64url) and writes it to `<data_dir>/setup-token`. The file is
+  created with mode `0600` and replaced on each start until setup completes. The log says only
+  where the token is: `First-run setup: open <url>/setup and enter the token from
+  <data_dir>/setup-token`. The setup page asks for the token in a form field and sends it in the
+  `POST /setup` body, so it never appears in a URL. The server compares against its in-memory
+  copy and deletes the file once the administrator exists (FR-014).
+- **Rationale**: Someone who finds the server before its owner cannot claim it (Principle IV).
+  Reading the token needs access to the data directory, which the owner already has. Logs often
+  go to journald or a log collector that more people can read, and Principle IV forbids tokens
+  in logs. Setup is still one browser step plus one `cat` (SC-001).
 - **Alternatives considered**: open setup wizard (takeover risk); CLI-only setup (worse
-  first-run experience).
+  first-run experience); logging the setup URL with the token (a live credential in journald,
+  against Principle IV); `?token=` in the setup URL (kept in browser history and request logs).
 
 ## R9. Web frontend
 

@@ -15,6 +15,7 @@ rustycloud keeps two kinds of state:
 ```text
 <data_dir>/
 ├── rustycloud.db                 # SQLite metadata (WAL mode)
+├── setup-token                   # only until first-run setup completes, mode 0600 (R8)
 └── users/
     └── <username>/
         ├── files/                # the user's files, exactly as they see them (FR-006)
@@ -110,10 +111,31 @@ Exposed through the API and WebDAV with these fields:
 | `kind` | `file` or `folder` |
 | `size` | file length in bytes (folders: omitted) |
 | `modified` | mtime, RFC 3339 |
-| `etag` | `<len hex>-<mtime µs hex>` (same algorithm dav-server uses, R1.4) |
+| `etag` | `<ino hex>-<len hex>-<ctime ns hex>`, from one function shared by the web API and WebDAV (R1.4). A rustycloud write always yields a new inode, and clients cannot set ctime. |
 
 Writes go to `uploads/<uuid>.part` and are atomically renamed into place on completion. Errors
 or aborts remove the `.part` file (edge cases "Disk full", "Interrupted upload").
+
+### Committing a write
+
+A write's precondition is checked twice: when the request arrives, so it fails before any bytes
+are sent, and again at commit, which is the check that decides. The commit:
+
+1. applies a client-supplied mtime (`X-OC-Mtime`) to the `.part` file and fsyncs it, outside
+   any lock;
+2. takes the user's **commit lock** (one async mutex per user, held only for steps 3–4);
+3. stats the target again and checks the precondition:
+   - `If-Match: <etag>`: the target's current ETag is still `<etag>`, else `412`;
+   - `If-Match: *`: the target still exists, else `412`;
+   - `If-None-Match: *` (WebDAV) or `conflict=fail` (web API): the target is still absent, else
+     `412` (WebDAV) or `409 already_exists` (web API);
+   - `conflict=keep_both`: the free name (`name (1).ext`, ...) is chosen now, not earlier;
+4. renames the `.part` file into place and stats the result, which becomes the response's
+   Entry and `ETag`.
+
+A failed check removes the `.part` file. Moves, copies and restores check their destination and
+rename under the same lock, so no rustycloud write can slip between another write's check and
+its rename (FR-008, FR-012, SC-008).
 
 ### Replacing an existing item
 
@@ -138,7 +160,7 @@ counting while it is in the trash.
 | `size_bytes` | INTEGER NOT NULL | total size (recursive for folders) at deletion |
 | `deleted_at` | TEXT NOT NULL | |
 
-Derived: `expires_at = deleted_at + trash_retention_days` (default 30, FR-007).
+Derived: `expires_at = deleted_at + 30 days` (FR-007; fixed in v1).
 
 Restoring is a rename back into `files/`. It never changes quota usage, so it is never refused
 for quota (trashed bytes are already counted).
@@ -159,7 +181,8 @@ for quota (trashed bytes are already counted).
 | Usage counters (`user_id → bytes`) | quota checks (R12) | rebuilt at start, rescanned every 6 h |
 | Failed-attempt limiters (per client IP: one for web sign-in, one for WebDAV) | throttling (R7) | process |
 | WebDAV locks (`MemLs`) | LOCK/UNLOCK (R1.5) | process |
-| Setup token | first-run admin creation (R8) | until setup completes |
+| Commit locks (`user_id → mutex`) | serialize the re-check and rename of writes ("Committing a write") | process |
+| Setup token | first-run admin creation (R8). Also written to `<data_dir>/setup-token` for the operator, never logged | until setup completes |
 
 ## Requirement traceability
 
@@ -168,6 +191,6 @@ for quota (trashed bytes are already counted).
 | FR-006, SC-007 | on-disk layout, `files/` |
 | FR-007 | `trash_entries` + `trash/` |
 | FR-011 | `app_passwords` |
-| FR-012 | ETag on Entry + conditional headers |
+| FR-012 | ETag on Entry + conditional headers, re-checked at commit ("Committing a write") |
 | FR-013–FR-017 | `users`, `sessions`, usage counters |
 | FR-022 | export of `users`, `app_passwords` (no secrets), `trash_entries` (contracts/export.schema.json) |

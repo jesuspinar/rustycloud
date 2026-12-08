@@ -61,21 +61,23 @@ remains.
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Constitution v1.0.1. **Pre-research: PASS. Post-design re-check: PASS**, with the justified
-complexity items and the one recorded exception listed in Complexity Tracking.
+Constitution v1.0.2. **Pre-research: PASS. Post-design re-check: PASS**, with the justified
+complexity items listed in Complexity Tracking. No exceptions are recorded.
 
 | Principle | Status | Evidence in this plan |
 |---|---|---|
 | **I. Simplicity Over Features** | PASS | Scope limited to the spec. No plugin system. Two crates. No file index: the filesystem is the source of truth. Dependencies each replace substantial hand-written code (see Dependency budget). Where a smaller crate or hand-written option exists (sqlx, figment, governor, clap), the choice is justified in Complexity Tracking, as are two deliberate custom components. |
 | **II. Effortless Self-Hosting** | PASS | One static binary with the embedded frontend (rust-embed) and embedded SQLite. One TOML file plus env vars with working defaults. `sqlx::migrate!` applies migrations automatically at startup. Argon2 concurrency is capped and all I/O streams, for 1 GB devices. HTTPS via reverse proxy is recommended but **not required** to run. |
 | **III. Data Ownership & Open Standards** | PASS | Files are plain files mirroring the user's view (`users/<u>/files/`). Trashed items stay plain files under their original names (`users/<u>/trash/<id>/<name>`). `rustycloud export` outputs documented JSON (contracts/export.schema.json). File access uses WebDAV (RFC 4918), with RFC 4331 quota properties. |
-| **IV. Secure by Default** | PASS (1 recorded exception) | All data endpoints require auth. Public endpoints are only sign-in, token-protected setup, static assets and `/healthz` (v1.0.1). Argon2id for user passwords. Sessions and 150-bit app passwords stored as SHA-256 hashes (v1.0.1). cap-std `openat2(RESOLVE_BENEATH)` confinement plus a validated `UserPath` type, with traversal tests. `#![forbid(unsafe_code)]` in both crates. `cargo deny` gate. Failed sign-in throttling per client IP. `HttpOnly` and `SameSite` cookies always, and `Secure` set automatically whenever the browser uses HTTPS (research R6). Origin checks, CSP and `nosniff`, setup token instead of default credentials, credential-free logs. All on by default. **Recorded exception**: `Secure` cannot be set on plain HTTP (see Complexity Tracking). |
+| **IV. Secure by Default** | PASS | All data endpoints require auth. Public endpoints are only sign-in, token-protected setup, static assets and `/healthz` (v1.0.1). Argon2id for user passwords. Sessions and 150-bit app passwords stored as SHA-256 hashes (v1.0.1). cap-std `openat2(RESOLVE_BENEATH)` confinement plus a validated `UserPath` type, with traversal tests. `#![forbid(unsafe_code)]` in both crates. `cargo deny` gate. Failed sign-in throttling per client IP. `HttpOnly` and `SameSite` cookies always, and `Secure` set automatically whenever the browser uses HTTPS, omitted only on plain HTTP (v1.0.2, research R6). Origin checks, CSP and `nosniff`. A setup token instead of default credentials, delivered in a `0600` file and never logged (research R8). Credential-free logs. All on by default. |
 | **V. Test-First Quality Gates** | PASS | Acceptance scenarios map to integration test suites (Project Structure). Protocol behavior is tested through the running server (API and WebDAV) plus litmus. Gates: fmt, clippy `-D warnings`, test, deny, frontend lint and test. |
 | Tech constraints | PASS | axum + tokio + tower-http. React + TS + glisse, embedded in the binary. Embedded DB. Linux x86_64 and aarch64. Structured `tracing` logs to stdout, no telemetry. |
 | Workflow | PASS | Numbered branch, Spec Kit flow, Constitution Check present. |
 
 Two Principle IV questions raised in the first draft of this plan (which endpoints may be
 public, and hashing of server-generated secrets) were settled by constitution amendment v1.0.1.
+A third, the `Secure` cookie flag on plain HTTP, was settled by v1.0.2: `Secure` is required
+whenever the connection is HTTPS, and omitted only on plain HTTP, where browsers reject it.
 
 ## Project Structure
 
@@ -118,14 +120,14 @@ crates/
 │       │   ├── tokens.rs       # random secrets, SHA-256 hashing
 │       │   ├── sessions.rs
 │       │   ├── app_passwords.rs
-│       │   ├── throttle.rs     # governor, failed attempts by IP / username
-│       │   └── setup.rs        # first-run token
+│       │   ├── throttle.rs     # governor, failed attempts by client IP
+│       │   └── setup.rs        # first-run token (0600 file, never logged)
 │       ├── storage/
 │       │   ├── path.rs         # UserPath validation
 │       │   ├── dirs.rs         # cap-std Dir handles per user (files/trash/uploads)
-│       │   ├── entry.rs        # Entry + ETag
+│       │   ├── entry.rs        # Entry + ETag (one function for API and WebDAV)
 │       │   ├── ops.rs          # list, stat, mkdir, move, copy (conflict policies)
-│       │   ├── upload.rs       # temp-file writer, atomic commit, quota checks
+│       │   ├── upload.rs       # temp-file writer, commit lock + re-check, atomic rename, quota
 │       │   └── archive.rs      # streaming ZIP (async_zip)
 │       ├── trash.rs            # trash, restore, purge, reconcile
 │       ├── quota.rs            # usage counters, rescans
@@ -144,8 +146,8 @@ crates/
     │       ├── api/            # setup, session, me, files, trash, admin
     │       └── dav/
     │           ├── auth.rs     # Basic + app passwords
-    │           ├── fs.rs       # GuardedFileSystem<AuthUser> over the storage core
-    │           ├── file.rs     # DavFile: temp write, commit on flush
+    │           ├── fs.rs       # GuardedFileSystem<DavCtx> over the storage core
+    │           ├── file.rs     # DavFile: temp write, re-checked commit on flush
     │           └── delete.rs   # DELETE → trash, lock-aware
     └── tests/
         ├── common/mod.rs       # spawn app on 127.0.0.1:0 with a temp data_dir
@@ -208,4 +210,3 @@ Every runtime dependency and the code it saves us from writing:
 | `figment` instead of `toml` + `std::env` | Layered defaults ← TOML ← `RUSTYCLOUD_*` with `__` nesting, and errors that name the offending key and its source (contracts/cli-and-config.md, exit code 2). | Hand-written merging of nested env overrides with key-level error reporting is roughly 150 lines plus tests, and easy to get subtly wrong. |
 | `governor` instead of a hand-written failure counter | Per-IP failure limits for web sign-in and WebDAV with a retry-after time (research R7). | A hand-written sliding window needs its own expiry, memory bound, pruning of idle keys and tests. governor provides these, tested, with one 64-bit cell per key and `retain_recent()` for pruning. |
 | `clap` instead of `lexopt` or `pico-args` | Three subcommands with flags, generated `--help` and `--version`, and usage errors that exit with code 2. | The smaller parsers leave help text, usage errors and subcommand dispatch to hand-written code. |
-| **Recorded exception (Principle IV)**: the `Secure` cookie flag is not set on plain-HTTP connections | Principle II requires a first run that works with no edits, which on a LAN means plain HTTP. Browsers drop `Secure` cookies on plain HTTP (except `localhost`), so sign-in would fail. `Secure` is set automatically whenever HTTPS is detected: the `Origin` of the sign-in or setup request is `https://`, or `public_url` is `https://` (research R6). | Always setting `Secure` breaks first-run sign-in over HTTP. Enabling it only through `public_url` needs configuration, which Principle IV rules out. Mitigations: `HttpOnly` and `SameSite=Lax` are always set, and the server logs a WARN at startup when `public_url` is not `https`. |

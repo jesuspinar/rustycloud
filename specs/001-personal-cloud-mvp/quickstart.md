@@ -21,9 +21,11 @@ cargo run -- serve                            # defaults: listen 0.0.0.0:8080, d
 
 **Expect** in the log:
 
-- `First-run setup: open http://<host>:8080/setup?token=<token>` (WARN)
+- `First-run setup: open http://<host>:8080/setup and enter the token from ./data/setup-token`
+  (WARN). The token itself never appears in the log.
 - an HTTPS recommendation warning (no `public_url` set)
-- no errors, and `./data/rustycloud.db` created
+- no errors, `./data/rustycloud.db` created, and `./data/setup-token` with mode `0600`
+  (`stat -c %a ./data/setup-token` prints `600`)
 
 For frontend work, run `npm run dev` in `frontend/` instead of `npm run build`. Vite proxies
 `/api` and `/dav` to `:8080`.
@@ -40,8 +42,9 @@ cargo deny check
 
 ## 3. Story 1: Files in the browser (P1)
 
-1. Open the setup URL, create admin `alice` with a 10+ character password. **Expect**: you land
-   in an empty file list.
+1. Open `/setup`, paste the token from `cat ./data/setup-token`, and create admin `alice` with a
+   10+ character password. **Expect**: you land in an empty file list, and
+   `./data/setup-token` is gone.
 2. Opening `/setup` again, or using a wrong token **before** setup, is refused.
 3. Upload several files and a folder (drag-and-drop and the picker). **Expect**: the structure
    appears, and `./data/users/alice/files/` contains the same files and folders (FR-006, SC-007).
@@ -110,7 +113,7 @@ cargo deny check
   [contracts/export.schema.json](./contracts/export.schema.json). **Expect**: valid, with no
   secrets unless `--include-credentials` (FR-022).
 - `grep -iE 'password|secret|token|authorization' <server log>`: only key names such as
-  `auth.failed username=…` may appear. No values (FR-020).
+  `auth.failed username=…` and the `setup-token` file path may appear. No values (FR-020).
 - Run the server with outbound traffic blocked (e.g. `unshare -n` plus a veth to the LAN, or a
   firewall rule) and confirm nothing breaks and no outbound connections are attempted (FR-023).
 
