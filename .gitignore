@@ -1,0 +1,11 @@
+# Rust build output
+/target/
+
+# Local, per-machine Claude Code settings (may hold credentials)
+.claude/settings.local.json
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
