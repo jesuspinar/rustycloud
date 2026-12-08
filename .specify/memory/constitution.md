@@ -55,9 +55,14 @@ protocols make leaving rustycloud, or using it alongside other tools, painless.
 rustycloud stores private data and is often exposed to the internet. The default configuration
 MUST be the secure one.
 
-- Every endpoint except explicitly public share links and health checks MUST require
-  authentication.
-- Passwords MUST be hashed with a modern memory-hard algorithm (Argon2id or equivalent).
+- Every endpoint that reads or changes user data MUST require authentication. The only public
+  endpoints are explicitly public share links, health checks, the sign-in and first-run setup
+  endpoints, and static frontend assets. Public endpoints MUST NOT expose user data, and
+  first-run setup MUST be protected by a one-time secret.
+- Passwords chosen by people MUST be hashed with a modern memory-hard algorithm (Argon2id or
+  equivalent). Server-generated secrets with at least 128 bits of entropy (session tokens,
+  app passwords, API tokens) MAY instead be stored as a fast cryptographic hash such as
+  SHA-256, because brute force is already infeasible and they are verified on every request.
   Credentials, tokens and file contents MUST NEVER be written to logs.
 - All user-supplied paths MUST be canonicalized and confined to the user's storage root. Path
   traversal MUST be covered by tests.
@@ -131,4 +136,4 @@ document wins.
   principles, and code review MUST confirm compliance. Unjustified complexity is grounds to
   reject a change.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 1.0.1 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
