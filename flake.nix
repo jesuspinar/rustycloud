@@ -17,6 +17,11 @@
           rustfmt
           rust-analyzer
 
+          # Web UI build (Node.js is a build-time tool only), dependency audit, WebDAV conformance
+          nodejs_24
+          cargo-deny
+          litmus
+
           # Spec Kit's .specify/scripts need python3 (with PyYAML) and jq
           (python3.withPackages (ps: [ ps.pyyaml ]))
           jq

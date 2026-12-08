@@ -1,0 +1,70 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+
+[workspace.dependencies]
+rustycloud-core = { path = "crates/rustycloud-core" }
+
+# HTTP
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io", "compat"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["trace", "request-id", "set-header", "util"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+futures-util = "0.3"
+dav-server = { version = "0.12", default-features = false, features = ["proppatch"] }
+
+# Storage and data
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros"] }
+cap-std = "4"
+async_zip = { version = "0.0.19", features = ["tokio"] }
+rust-embed = "8"
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting", "parsing", "serde", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Security
+argon2 = "0.6"
+sha2 = "0.11"
+rand = "0.10"
+governor = "0.10"
+base64 = "0.23"
+subtle = "2"
+
+# Config, CLI, logging
+figment = { version = "0.10", features = ["toml", "env"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = "2"
+percent-encoding = "2"
+ipnet = { version = "2", features = ["serde"] }
+mime_guess = "2"
+
+# Dev only
+reqwest = { version = "0.13", default-features = false, features = ["cookies", "stream", "json"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,13 @@
+//! rustycloud domain logic: configuration, accounts, authentication, storage, trash and quota.
+//!
+//! This crate has no HTTP types so it can be unit-tested on its own.
+#![forbid(unsafe_code)]
+
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod export;
+pub mod quota;
+pub mod storage;
+pub mod trash;
+pub mod users;

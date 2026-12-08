@@ -12,3 +12,12 @@
 
 # Spec Kit constitution (kept local, not versioned)
 .specify/memory/constitution.md
+
+# Web UI
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+
+# Local runtime data and in-progress uploads
+/data/
+*.part
