@@ -32,6 +32,7 @@ ipnet.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+figment = { workspace = true, features = ["test"] }
 
 [lints]
 workspace = true

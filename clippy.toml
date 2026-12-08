@@ -1,0 +1,1 @@
+doc-valid-idents = ["WebDAV", "ETag", "ETags", "SQLite", "OpenAPI", "UTF-8", ".."]

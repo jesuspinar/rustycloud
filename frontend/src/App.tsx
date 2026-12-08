@@ -1,0 +1,61 @@
+import type { ReactNode } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router";
+import { useAuth } from "@/auth/AuthContext";
+import { AppLayout } from "@/components/AppLayout";
+import { Admin } from "@/pages/Admin";
+import { Files } from "@/pages/Files";
+import { Login } from "@/pages/Login";
+import { NotFound } from "@/pages/NotFound";
+import { Settings } from "@/pages/Settings";
+import { Setup } from "@/pages/Setup";
+import { Trash } from "@/pages/Trash";
+
+function Loading() {
+  return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
+}
+
+/** Pages that need a session: sends visitors to setup or sign-in instead. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { status } = useAuth();
+  const location = useLocation();
+  if (status === "loading") return <Loading />;
+  if (status === "setup") return <Navigate to="/setup" replace />;
+  if (status === "signed-out") return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  return children;
+}
+
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { me } = useAuth();
+  if (me?.role !== "admin") return <NotFound />;
+  return children;
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/setup" element={<Setup />} />
+      <Route path="/login" element={<Login />} />
+      <Route
+        element={
+          <RequireAuth>
+            <AppLayout />
+          </RequireAuth>
+        }
+      >
+        <Route path="/" element={<Navigate to="/files" replace />} />
+        <Route path="/files/*" element={<Files />} />
+        <Route path="/trash" element={<Trash />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route
+          path="/admin"
+          element={
+            <RequireAdmin>
+              <Admin />
+            </RequireAdmin>
+          }
+        />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}

@@ -1,0 +1,81 @@
+import { useState, type FormEvent } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router";
+import { ApiError, api } from "@/api/client";
+import type { Me } from "@/api/types";
+import { useAuth } from "@/auth/AuthContext";
+import { AuthCard, FormError } from "@/components/AuthCard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+function loginErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    switch (err.code) {
+      case "invalid_credentials":
+        return "Wrong username or password.";
+      case "rate_limited":
+        return `Too many failed sign-ins. ${err.message.replace(/^Too many failed attempts\.\s*/, "")}`.trim();
+      case "csrf_rejected":
+        return "This sign-in request was blocked because it came from another site.";
+      case "network":
+        return "Cannot reach the server. Check that rustycloud is running.";
+    }
+  }
+  return "Sign-in failed. Try again.";
+}
+
+export function Login() {
+  const { status, setMe } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (status === "signed-in") return <Navigate to="/files" replace />;
+  if (status === "setup") return <Navigate to="/setup" replace />;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const me = await api.post<Me>("/session", { username: username.trim(), password }, { allowUnauthorized: true });
+      setMe(me);
+      const from = (location.state as { from?: string } | null)?.from;
+      navigate(from && from !== "/login" ? from : "/files", { replace: true });
+    } catch (err) {
+      setError(loginErrorMessage(err));
+      setPassword("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthCard title="Sign in">
+      <form className="flex flex-col gap-4" onSubmit={submit}>
+        <div className="grid gap-1.5">
+          <Label htmlFor="login-username">Username</Label>
+          <Input id="login-username" autoComplete="username" autoFocus required value={username} onChange={(e) => setUsername(e.target.value)} />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="login-password">Password</Label>
+          <Input
+            id="login-password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        <FormError message={error} />
+        <Button type="submit" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+    </AuthCard>
+  );
+}
