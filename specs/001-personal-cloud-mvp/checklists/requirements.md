@@ -38,5 +38,5 @@
   renumbered (FR-001–FR-023). All items pass.
 - The file-access standard (FR-010) is described generically; the concrete protocol (WebDAV,
   per Constitution Principle III) is a planning decision.
-- The frontend choice (React + glisse) is a technology decision, so it lives in the
+- The frontend choice (React + shadcn/ui) is a technology decision, so it lives in the
   constitution's Technology & Operational Constraints, not in this spec.

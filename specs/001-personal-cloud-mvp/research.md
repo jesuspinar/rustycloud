@@ -203,9 +203,12 @@ behavior was verified by reading their published source.
 
 ## R9. Web frontend
 
-- **Decision**: React 19 + TypeScript 7 built with Vite, using `glisse` (npm, MIT) for app chrome
-  (sidebar, toolbar, menus, dialogs, progress, search field). In-house components cover what
-  glisse lacks: a file list virtualized with `@tanstack/react-virtual` (SC-004: 10k entries),
+- **Decision**: React 19 + TypeScript 7 built with Vite, using shadcn/ui
+  (https://github.com/shadcn-ui/ui, MIT) for app chrome (sidebar, toolbar, menus, dialogs,
+  progress, search field). shadcn/ui is not a package dependency: its CLI copies component
+  source into `frontend/src/components/ui/`, built on Radix UI primitives and styled with
+  Tailwind CSS v4, so the code is ours to adapt. In-house components cover what shadcn/ui
+  lacks: a file list virtualized with `@tanstack/react-virtual` (SC-004: 10k entries),
   an upload queue, drag-and-drop, breadcrumbs, and the replace/keep-both conflict dialog
   (FR-008). Routing via `react-router`. API types are generated from
   `contracts/openapi.yaml` with `openapi-typescript` (dev only). Uploads use `XMLHttpRequest`,

@@ -9,3 +9,6 @@
 *.swp
 .idea/
 .vscode/
+
+# Spec Kit constitution (kept local, not versioned)
+.specify/memory/constitution.md
