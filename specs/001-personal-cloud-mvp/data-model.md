@@ -83,7 +83,7 @@ rustycloud keeps two kinds of state:
 
 Index: `(user_id)` for "end all sessions of user" (FR-015). Expired rows are purged hourly.
 
-### App password (`app_passwords`)
+### AppPassword (`app_passwords`)
 
 | Field | Type | Rules |
 |---|---|---|
@@ -99,9 +99,9 @@ Index: `(user_id)` for "end all sessions of user" (FR-015). Expired rows are pur
   Basic username **and** the user is enabled.
 - Revocation deletes the row (FR-011, Story 2 scenario 4).
 
-### File / Folder (filesystem, not a table)
+### Entry (a file or folder; filesystem, not a table)
 
-Exposed through the API and WebDAV as an **Entry**:
+Exposed through the API and WebDAV with these fields:
 
 | Field | Source |
 |---|---|
@@ -115,7 +115,7 @@ Exposed through the API and WebDAV as an **Entry**:
 Writes go to `uploads/<uuid>.part` and are atomically renamed into place on completion. Errors
 or aborts remove the `.part` file (edge cases "Disk full", "Interrupted upload").
 
-### Trash entry (`trash_entries`)
+### TrashEntry (`trash_entries`)
 
 | Field | Type | Rules |
 |---|---|---|
