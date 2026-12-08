@@ -10,7 +10,7 @@ rustycloud filesystem (research R1).
 | Base URL | `<public_url>/dav/` (the root is the signed-in user's `files/` folder) |
 | Auth | HTTP Basic: `username` + **app password** (FR-011). The main account password is rejected. |
 | Challenge | `401` + `WWW-Authenticate: Basic realm="rustycloud", charset="UTF-8"` |
-| Throttling | Failed Basic attempts count toward the same limits as web login (research R7): `429` + `Retry-After` |
+| Throttling | Valid app passwords always succeed. Failed attempts are counted per client IP in a WebDAV-only limiter (research R7). After 10 in 15 minutes, further failures get `429` + `Retry-After`. They never block web sign-in or the user's other devices. |
 | Disabled user | `401` (same as wrong credentials) |
 
 Example client URLs: `davs://cloud.example.com/dav/` (GNOME/KDE), `https://cloud.example.com/dav/`
@@ -24,10 +24,10 @@ Example client URLs: `davs://cloud.example.com/dav/` (GNOME/KDE), `https://cloud
 | `OPTIONS` | `DAV: 1, 2`. Lists the allowed methods. |
 | `PROPFIND` | `Depth: 0` or `1`. `Depth: infinity` → `403` (`propfind-finite-depth`). Live properties: `resourcetype`, `getcontentlength`, `getlastmodified`, `getetag`, `getcontenttype`, `creationdate`, `displayname`, `supportedlock`, `lockdiscovery`, `quota-used-bytes`, `quota-available-bytes` (RFC 4331). |
 | `GET` / `HEAD` | File content with `ETag`, `Last-Modified`, single `Range`. Responses add `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. Collections → `405` (no HTML autoindex). |
-| `PUT` | Streams to `uploads/<uuid>.part`, then atomically renames on completion. Honors `If-Match`, `If-None-Match: *` and the `If:` header (`412` on mismatch, FR-012). `X-OC-Mtime` sets the mtime. Partial updates (`Content-Range`, `X-Update-Range`) → `501`. Over quota → `507`. Parent missing → `409`. |
+| `PUT` | Streams to `uploads/<uuid>.part`, then atomically renames on completion. Honors `If-Match`, `If-None-Match: *` and the `If:` header (`412` on mismatch, FR-012). `X-OC-Mtime` sets the mtime. Partial updates (`Content-Range`, `X-Update-Range`) → `501`. Over quota → `507` (only the size difference counts when overwriting). Parent missing → `409`. Overwriting replaces the content, which is not kept (data-model.md "Replacing an existing item"). |
 | `MKCOL` | Creates a folder. Exists → `405`. Parent missing → `409`. |
 | `DELETE` | **Handled by rustycloud, not dav-server** (research R1.3): checks locks on the target and its descendants (`423 Locked` unless the `If:` header carries the token), then moves the whole item to trash in one rename. `204`. |
-| `COPY` | `Depth: 0`/`infinity`, `Overwrite: T/F` (`412` when `F` and destination exists). Quota checked per file (`507`). |
+| `COPY` | `Depth: 0`/`infinity`, `Overwrite: T/F` (`412` when `F` and destination exists). Quota checked per file (`507`). A replaced destination goes to trash first. |
 | `MOVE` | Single atomic rename. `Overwrite` semantics as COPY. A replaced destination goes to trash first. |
 | `PROPPATCH` | Win32 timestamp properties (`Win32LastModifiedTime`, ...) are applied to the file's mtime. Other (dead) properties → `403` per property (not stored in v1). |
 | `LOCK` / `UNLOCK` | In-memory lock manager (`MemLs`). Exclusive and shared write locks, timeouts honored, lost on restart. |

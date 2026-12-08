@@ -18,7 +18,7 @@ rustycloud keeps two kinds of state:
 └── users/
     └── <username>/
         ├── files/                # the user's files, exactly as they see them (FR-006)
-        ├── trash/                # trashed items, each renamed to <trash_entry.id>
+        ├── trash/                # trashed items, each at <trash_entry.id>/<original name>
         └── uploads/              # in-progress uploads (<uuid>.part), same filesystem as files/
 ```
 
@@ -115,11 +115,23 @@ Exposed through the API and WebDAV with these fields:
 Writes go to `uploads/<uuid>.part` and are atomically renamed into place on completion. Errors
 or aborts remove the `.part` file (edge cases "Disk full", "Interrupted upload").
 
+### Replacing an existing item
+
+One rule for every route that puts something where an item already exists:
+
+| Operation | Previous item |
+|---|---|
+| New content for an existing file: web `PUT /content` replacing a file, WebDAV `PUT` | Overwritten by the atomic rename and not kept (version history is out of scope) |
+| Moving or copying onto an existing destination: web `/move` and `/copy` with `conflict=replace`, WebDAV `MOVE` and `COPY` with `Overwrite: T` | Sent to the trash as one entry first, then the move or copy completes |
+
+Quota counts only the size difference for an overwritten file. A replaced destination keeps
+counting while it is in the trash.
+
 ### TrashEntry (`trash_entries`)
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | TEXT PK | UUID v4, also the item's name inside `trash/` |
+| `id` | TEXT PK | UUID v4, also the name of the item's folder inside `trash/` (`trash/<id>/<original name>`) |
 | `user_id` | INTEGER NOT NULL FK → users ON DELETE CASCADE | |
 | `original_path` | TEXT NOT NULL | path relative to `files/` at deletion time |
 | `kind` | TEXT NOT NULL | `file` or `folder` |
@@ -127,6 +139,9 @@ or aborts remove the `.part` file (edge cases "Disk full", "Interrupted upload")
 | `deleted_at` | TEXT NOT NULL | |
 
 Derived: `expires_at = deleted_at + trash_retention_days` (default 30, FR-007).
+
+Restoring is a rename back into `files/`. It never changes quota usage, so it is never refused
+for quota (trashed bytes are already counted).
 
 **State transitions**
 
@@ -142,7 +157,7 @@ Derived: `expires_at = deleted_at + trash_retention_days` (default 30, FR-007).
 | State | Purpose | Lifetime |
 |---|---|---|
 | Usage counters (`user_id → bytes`) | quota checks (R12) | rebuilt at start, rescanned every 6 h |
-| Failed-login limiters (per IP, per username) | throttling (R7) | process |
+| Failed-attempt limiters (per client IP: one for web sign-in, one for WebDAV) | throttling (R7) | process |
 | WebDAV locks (`MemLs`) | LOCK/UNLOCK (R1.5) | process |
 | Setup token | first-run admin creation (R8) | until setup completes |
 

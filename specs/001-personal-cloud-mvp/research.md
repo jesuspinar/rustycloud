@@ -90,16 +90,21 @@ behavior was verified by reading their published source.
 
 ## R5. Trash design
 
-- **Decision**: Deleting (web API or WebDAV) renames the item, file or whole folder, into
-  `users/<u>/trash/<uuid>` with one atomic `rename` on the same filesystem. A `trash_entries`
-  row stores the original path, name, kind, size and deletion time. Order of operations: insert
-  the row, rename, and on rename failure delete the row. At startup a reconcile pass removes rows
-  whose item is gone and logs orphans. A background task purges entries older than
+- **Decision**: Deleting (web API or WebDAV) moves the item, file or whole folder, into
+  `users/<u>/trash/<uuid>/<original name>` with one atomic `rename` on the same filesystem. A
+  `trash_entries` row stores the original path, kind, size and deletion time. Order of
+  operations: insert the row, create the empty folder `trash/<uuid>`, rename the item into it,
+  and on failure remove the folder and the row. At startup a reconcile pass removes rows whose
+  item is gone and logs orphans. A background task purges entries older than
   `trash_retention_days` (default 30, FR-007) every hour.
-- Restore moves the item back. If the original path is taken, it is restored as
-  `name (restored).ext`. Missing parent folders are recreated.
+- Restore moves the item back and removes the empty `trash/<uuid>` folder. If the original path
+  is taken, it is restored as `name (restored).ext`. Missing parent folders are recreated.
+  Restoring never changes quota usage, because trashed items are already counted (R12).
+- An item replaced by a move or copy goes to the trash the same way. A file whose content is
+  overwritten by an upload or a WebDAV `PUT` is not kept (data-model.md "Replacing an existing
+  item").
 - **Rationale**: One rename is atomic and O(1) even for huge folders. Trashed items stay plain
-  files on disk (Principle III).
+  files on disk under their original names (Principle III, SC-007).
 - **Alternatives considered**: a per-file trash (WebDAV recursion problem, see R1 finding 3);
   versioned copies (out of scope).
 
@@ -118,9 +123,12 @@ behavior was verified by reading their published source.
 - **WebDAV accepts app passwords only.** The main password is rejected, so it never gets stored
   in third-party clients.
 - **Sessions**: our own `sessions` table (SHA-256 of a 256-bit random token). Cookie
-  `rc_session` with `HttpOnly; SameSite=Lax; Path=/`, plus `Secure` when `public_url` is
-  `https`. 14-day sliding expiry. Password change, admin reset and disable delete the user's
-  sessions (FR-015).
+  `rc_session` with `HttpOnly; SameSite=Lax; Path=/`. `Secure` is added automatically when the
+  browser is on HTTPS: the `Origin` header of the sign-in or setup request is `https://…`
+  (true behind any TLS reverse proxy, with no configuration), or `public_url` is `https://…`.
+  On plain HTTP it is left off, because browsers drop `Secure` cookies there and sign-in would
+  fail (recorded exception, plan.md Complexity Tracking). 14-day sliding expiry. Password
+  change, admin reset and disable delete the user's sessions (FR-015).
 - **CSRF**: `SameSite=Lax` plus an `Origin`/`Sec-Fetch-Site` check that rejects cross-site
   state-changing `/api` requests.
 - **Rationale**: Meets Principle IV while staying fast on low-power hardware.
@@ -131,12 +139,25 @@ behavior was verified by reading their published source.
 ## R7. Login throttling
 
 - **Decision**: `governor` 0.10 keyed rate limiters for **failed** attempts, keyed by client IP
-  and by username: 10 failures per 15 minutes, then `429` with `Retry-After`. Applies to web
-  login and WebDAV Basic auth. Each failure is logged as a structured `auth.failed` event with
-  username, IP and interface, but never the password (FR-019, FR-020). Client IP comes from the
-  socket, or from `X-Forwarded-For` only when the peer is in `trusted_proxies`.
+  only (the spec throttles "that source"): 10 failures per 15 minutes. Web sign-in and WebDAV
+  use separate limiters.
+- **Web sign-in** (`POST /session`): once an IP is over the limit, its further sign-in attempts
+  get `429` with `Retry-After` before the password is checked.
+- **WebDAV Basic auth**: the app password is checked first (one SHA-256 lookup), and valid
+  credentials always succeed. Failures count toward the WebDAV limiter. Once an IP is over it,
+  its further failures get `429` with `Retry-After` instead of `401`, so clients back off. This
+  gives an attacker nothing: app passwords carry 150 bits, and the main password is never
+  checked over WebDAV.
+- No limiter is keyed by username, so a device with a revoked app password cannot lock its owner
+  out of their other devices or the web UI (Story 2, scenario 4), and nobody can lock an account
+  out from elsewhere. Each failure is logged as a structured `auth.failed` event with username,
+  IP and interface, but never the password (FR-019, FR-020).
+- Client IP comes from the socket, or from `X-Forwarded-For` only when the peer is in
+  `trusted_proxies`. Behind a reverse proxy, `trusted_proxies` must be set, or every client
+  shares the proxy's IP and its limit (docs/install.md).
 - **Alternatives considered**: `tower_governor` (limits all requests, not just failures);
-  database-backed counters (unnecessary writes).
+  database-backed counters (unnecessary writes); a per-username key (lets one failing device,
+  or an attacker, lock a user out everywhere).
 
 ## R8. First-run setup (no default credentials)
 
@@ -195,7 +216,9 @@ behavior was verified by reading their published source.
   every 6 hours to pick up changes made directly on disk. Writes check
   `used + incoming_len <= quota` before streaming (when Content-Length is known) and while
   streaming. Exceeding the limit aborts the write, discards the temp file and returns `507`
-  (WebDAV) or `413` with `quota_exceeded` (web API) (FR-016).
+  (WebDAV) or `413` with `quota_exceeded` (web API) (FR-016). Restoring from trash never checks
+  quota, because trashed bytes are already counted. When a write replaces an existing file,
+  only the size difference counts.
 - **Rationale**: Avoids walking the tree on every request. Periodic rescans keep the count honest
   without a file index.
 - **Alternatives considered**: filesystem quotas (OS-specific setup, Principle II); a per-file

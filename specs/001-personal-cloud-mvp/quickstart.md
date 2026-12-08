@@ -124,9 +124,10 @@ cargo deny check
 | SC-004 | Create 10,000 files in one folder, open it in the browser, measure until rows render | < 2 s |
 | SC-005 | 1 GB RAM device (or `systemd-run -p MemoryMax=1G`): 5 parallel `rclone copy` jobs of mixed files | all complete, no OOM or crash |
 | SC-006 | §4 step 2 with three different clients | all pass |
-| SC-007 | Stop the server, open files directly under `data/users/*/files/` | 100% readable, names and structure intact |
+| SC-007 | Stop the server, open files directly under `data/users/*/files/` and `data/users/*/trash/*/` | 100% readable with original names; structure intact under `files/` |
 | SC-008 | Integration test: 2 clients × 100 conflicting `If-Match` PUTs | no lost version (each write either lands or gets 412) |
 | SC-009 | Integration test suite `security_isolation` plus §5 step 2 | 0 successful cross-user accesses |
+| FR-005 | `cargo test -- --ignored large_file` (needs about 10 GB free disk) | 10 GB upload, ranged download, ZIP and WebDAV round trip all pass |
 
 **Resource budget** (Technology constraints): after startup with one signed-in user and no
 transfers, `ps -o rss= -p $(pidof rustycloud)` < 65536 KB.

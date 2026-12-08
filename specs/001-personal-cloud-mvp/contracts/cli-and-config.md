@@ -55,8 +55,8 @@ Sources, later overriding earlier:
 |---|---|---|---|
 | `listen` | socket address | `"0.0.0.0:8080"` | Address and port to bind |
 | `data_dir` | path | `"./data"` | Database and user files (data-model.md layout) |
-| `public_url` | URL | unset | External URL. Enables `Secure` cookies when `https`. Used in log hints. |
-| `trusted_proxies` | list of IPs/CIDRs | `[]` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` are trusted |
+| `public_url` | URL | unset | External URL. When `https`, forces `Secure` cookies (they are also set automatically for browsers on HTTPS, research R6). Used in log hints. |
+| `trusted_proxies` | list of IPs/CIDRs | `[]` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` are trusted. Set it behind a reverse proxy, or all clients share the proxy's IP for sign-in throttling (research R7). |
 | `trash_retention_days` | integer ≥ 1 | `30` | FR-007 |
 | `log.level` | `error`…`trace` | `"info"` | Log verbosity (`RUST_LOG` syntax also accepted) |
 | `log.format` | `text` or `json` | `"text"` | Structured log output to stdout |

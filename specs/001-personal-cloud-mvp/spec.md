@@ -188,8 +188,10 @@ clear message.
 
 **Security**
 
-- **FR-018**: Every page, file and client-access route MUST require authentication, except the
-  sign-in page and a health-check endpoint.
+- **FR-018**: Every page, file and client-access route MUST require authentication. The only
+  exceptions are the sign-in page, first-run setup (protected by a one-time secret), a
+  health-check endpoint, and the web app's static files, which are the same for every visitor.
+  None of these may expose user data.
 - **FR-019**: The system MUST limit repeated failed sign-in attempts and record them.
 - **FR-020**: The system MUST NOT record passwords, app passwords, session tokens or file
   contents in its logs.
@@ -230,8 +232,9 @@ clear message.
 - **SC-006**: At least three common third-party clients work without extra plugins: the
   built-in file manager of at least one desktop operating system, one mobile file app, and one
   sync tool.
-- **SC-007**: After rustycloud is stopped, 100% of user files can be opened directly from the
-  server's disk with their original names, contents and folder structure.
+- **SC-007**: After rustycloud is stopped, 100% of user files, including items in the trash, can
+  be opened directly from the server's disk with their original names and contents. Files
+  outside the trash also keep their folder structure.
 - **SC-008**: In a test of 100 concurrent conflicting edits from two clients, no version of any
   file is silently lost.
 - **SC-009**: In an isolation test, no attempt by one regular user to read, list or modify

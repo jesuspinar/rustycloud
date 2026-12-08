@@ -220,6 +220,8 @@ paths:
       description: |
         Missing parent folders are created (folder uploads). The body is written to a
         temporary file and atomically moved into place only when complete.
+        Name conflicts and `If-Match` are checked before the body is read. Replacing a file
+        overwrites its content, which is not kept (data-model.md "Replacing an existing item").
       parameters:
         - $ref: "#/components/parameters/Path"
         - name: conflict
@@ -402,6 +404,7 @@ paths:
     post:
       tags: [trash]
       summary: Restore to the original path (or "name (restored)" if taken)
+      description: Never refused for quota, because trashed items already count toward usage.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -411,7 +414,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Entry" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "413": { $ref: "#/components/responses/QuotaExceeded" }
 
   /admin/users:
     get:
@@ -524,7 +526,7 @@ components:
 
   headers:
     SessionCookie:
-      description: "`rc_session=<token>; HttpOnly; SameSite=Lax; Path=/` (+ `Secure` when public_url is https)"
+      description: "`rc_session=<token>; HttpOnly; SameSite=Lax; Path=/`, plus `Secure` when the request's `Origin` or `public_url` is https (research R6)"
       schema: { type: string }
 
   parameters:
@@ -571,7 +573,11 @@ components:
       properties:
         from: { $ref: "#/components/schemas/FilePath" }
         to: { $ref: "#/components/schemas/FilePath" }
-        conflict: { type: string, enum: [fail, replace, keep_both], default: fail }
+        conflict:
+          type: string
+          enum: [fail, replace, keep_both]
+          default: fail
+          description: "`replace` sends the existing destination to the trash first."
     TrashEntry:
       type: object
       required: [id, name, original_path, kind, size, deleted_at, expires_at]
