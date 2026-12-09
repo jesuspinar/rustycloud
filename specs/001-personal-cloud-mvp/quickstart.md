@@ -87,8 +87,8 @@ cargo deny check
    cargo run -- serve &   # with an account "litmus" and an app password
    litmus http://127.0.0.1:8080/dav/ litmus '<app-password>'
    ```
-   **Expect**: `basic`, `copymove`, `http`, `locks` 100%. In `props`, only dead-property tests
-   fail.
+   **Expect**: `basic`, `copymove`, `http` 100%; `locks` 100% except `owner_modify`; in `props`,
+   only dead-property tests fail. `scripts/litmus.sh` does all of this and checks the result.
 
 ## 5. Story 3: Household / small team (P3)
 

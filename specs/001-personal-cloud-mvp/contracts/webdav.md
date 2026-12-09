@@ -47,5 +47,7 @@ Example client URLs: `davs://cloud.example.com/dav/` (GNOME/KDE), `https://cloud
 
 ## Conformance
 
-`litmus` 0.17 suites `basic`, `copymove`, `http` and `locks` must pass 100%. In `props`, only
-dead-property tests may fail (documented limitation). See quickstart.md §4.
+`litmus` 0.17 suites `basic`, `copymove` and `http` must pass 100%. `locks` must pass 100% except
+`owner_modify`, which sets a dead property on a locked resource. In `props`, only dead-property
+tests may fail. Dead properties are not stored in v1 (research R1.6): `PROPPATCH` answers `207` with
+`403` for each one. `scripts/litmus.sh` runs the suites and enforces this. See quickstart.md §4.

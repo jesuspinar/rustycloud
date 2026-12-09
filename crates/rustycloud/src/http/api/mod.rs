@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::middleware::{csrf, require_auth};
 
+pub mod app_passwords;
 pub mod files;
 pub mod me;
 pub mod session;
@@ -24,6 +25,11 @@ pub fn router(state: &AppState) -> Router<AppState> {
     // fallback, so unknown routes also answer 401 to anonymous requests.
     let protected = Router::new()
         .route("/me", get(me::get_me))
+        .route(
+            "/me/app-passwords",
+            get(app_passwords::list).post(app_passwords::create),
+        )
+        .route("/me/app-passwords/{id}", delete(app_passwords::revoke))
         .route("/tree", get(files::tree))
         .route("/tree/", get(files::tree))
         .route("/tree/{*path}", get(files::tree))
