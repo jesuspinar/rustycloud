@@ -12,6 +12,7 @@ use rustycloud_core::auth::throttle::Throttles;
 use rustycloud_core::clock::Clock;
 use rustycloud_core::config::Config;
 use rustycloud_core::quota::Usage;
+use rustycloud_core::storage::UserStore;
 use rustycloud_core::storage::dirs::{Storage, UserDirs};
 use rustycloud_core::users::User;
 use rustycloud_core::{db, users};
@@ -24,7 +25,7 @@ pub struct AppInner {
     pub config: Config,
     pub pool: SqlitePool,
     pub storage: Storage,
-    pub usage: Usage,
+    pub usage: Arc<Usage>,
     pub throttles: Throttles,
     pub setup: SetupToken,
     pub hasher: PasswordHasher,
@@ -100,7 +101,7 @@ impl AppState {
             config,
             pool,
             storage,
-            usage: Usage::new(),
+            usage: Arc::new(Usage::new()),
             throttles: Throttles::default(),
             setup,
             hasher: PasswordHasher::new(),
@@ -120,6 +121,17 @@ impl AppState {
     /// The storage handles of a user.
     pub async fn dirs(&self, user: &User) -> rustycloud_core::Result<Arc<UserDirs>> {
         self.storage.user(user.id, &user.username).await
+    }
+
+    /// Everything a storage operation for this user needs (storage core `UserStore`).
+    pub async fn store(&self, user: &User) -> rustycloud_core::Result<UserStore> {
+        Ok(UserStore {
+            dirs: self.dirs(user).await?,
+            usage: Arc::clone(&self.usage),
+            pool: self.pool.clone(),
+            quota: user.quota(),
+            clock: self.clock.clone(),
+        })
     }
 
     /// The WebDAV lock manager of a user.

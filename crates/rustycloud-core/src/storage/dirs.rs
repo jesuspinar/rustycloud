@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, Metadata};
 use tokio::sync::MutexGuard;
 
-use crate::storage::path::UserPath;
+use crate::storage::path::{UserPath, numbered_name};
 use crate::{Error, Result};
 
 pub const USERS_DIR: &str = "users";
@@ -160,6 +160,43 @@ impl UserDirs {
         } else {
             err.into()
         }
+    }
+
+    /// Metadata of `path` in `files/`, following symlinks that stay inside. `None` if nothing
+    /// is there. Blocking.
+    pub fn stat_opt(&self, path: &UserPath) -> Result<Option<Metadata>> {
+        match self.files.metadata(path.to_rel_path()) {
+            Ok(md) => Ok(Some(md)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(self.map_io(e, path)),
+        }
+    }
+
+    /// Metadata of `path` in `files/`, or `NotFound`. Blocking.
+    pub fn stat(&self, path: &UserPath) -> Result<Metadata> {
+        self.stat_opt(path)?.ok_or(Error::NotFound)
+    }
+
+    /// Whether anything, even a dangling symlink, has this name. Blocking.
+    pub fn occupied(&self, path: &UserPath) -> Result<bool> {
+        match self.files.symlink_metadata(path.to_rel_path()) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(self.map_io(e, path)),
+        }
+    }
+
+    /// The first free sibling name for `path`: `name (1).ext`, `name (2).ext`, ...
+    /// (data-model.md Entry.name). Call it under the commit lock. Blocking.
+    pub fn free_name(&self, path: &UserPath) -> Result<UserPath> {
+        let name = path.name().ok_or(Error::InvalidDestination)?;
+        for n in 1.. {
+            let candidate = path.with_name(&numbered_name(name, n))?;
+            if !self.occupied(&candidate)? {
+                return Ok(candidate);
+            }
+        }
+        unreachable!("the name space is not exhausted")
     }
 }
 

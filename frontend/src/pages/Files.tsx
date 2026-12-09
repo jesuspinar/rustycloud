@@ -1,4 +1,387 @@
-/** Implemented in a later task. */
+import { ChevronDown, Copy, Download, FolderInput, FolderPlus, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { ApiError, api, archiveUrl, contentUrl, encodePath } from "@/api/client";
+import type { Conflict, Entry, Listing, TrashEntry } from "@/api/types";
+import { useAuth } from "@/auth/AuthContext";
+import { Breadcrumbs } from "@/components/Breadcrumbs";
+import { ConflictDialog, type ConflictChoice } from "@/components/ConflictDialog";
+import { DropZone } from "@/components/DropZone";
+import { FileList, type FileAction } from "@/components/FileList";
+import { PromptDialog } from "@/components/PromptDialog";
+import { UploadQueue } from "@/components/UploadQueue";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useCurrentFolder } from "@/hooks/use-current-folder";
+import { useUploadQueue, type ConflictAnswer } from "@/hooks/use-upload-queue";
+import { joinPath } from "@/lib/format";
+import { folderRoute } from "@/lib/routes";
+import { sourcesFromInput } from "@/lib/uploads";
+
+type Prompt =
+  | { kind: "new-folder" }
+  | { kind: "rename"; entry: Entry }
+  | { kind: "transfer"; op: "move" | "copy"; entries: Entry[] };
+
+interface PendingConflict {
+  name: string;
+  remaining: number;
+  replaceGoesToTrash: boolean;
+  resolve: (answer: ConflictAnswer) => void;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    switch (err.code) {
+      case "already_exists":
+        return "An item with this name already exists.";
+      case "invalid_destination":
+        return err.message;
+      case "not_found":
+        return "The item or folder no longer exists. The list has been refreshed.";
+      case "network":
+        return "Cannot reach the server.";
+      default:
+        return err.message;
+    }
+  }
+  return "Something went wrong.";
+}
+
+/** Starts a browser download without leaving the page (responses are `attachment`s). */
+function startDownload(url: string) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.rel = "noopener";
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+/** The file browser: one folder, its toolbar, uploads, and file operations (Story 1). */
 export function Files() {
-  return <h1 className="text-lg font-semibold">Files</h1>;
+  const dir = useCurrentFolder();
+  const navigate = useNavigate();
+  const { refresh: refreshMe } = useAuth();
+
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [conflict, setConflict] = useState<PendingConflict | null>(null);
+  const [version, setVersion] = useState(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<Listing | Entry>(`/tree/${encodePath(dir)}`)
+      .then((result) => {
+        if (cancelled) return;
+        if ("entries" in result) {
+          setListing(result);
+          setLoadError(null);
+          setSelected((sel) => new Set([...sel].filter((n) => result.entries.some((e) => e.name === n))));
+        } else {
+          setListing(null);
+          setLoadError("This is a file, not a folder.");
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setListing(null);
+        setLoadError(err instanceof ApiError && err.code === "not_found" ? "This folder does not exist." : errorMessage(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dir, version]);
+
+  // A new folder starts with nothing selected (state adjusted while rendering, not in an effect).
+  const [shownDir, setShownDir] = useState(dir);
+  if (shownDir !== dir) {
+    setShownDir(dir);
+    setSelected(new Set());
+    setMessage(null);
+  }
+
+  const afterChange = useCallback(() => {
+    reload();
+    void refreshMe();
+  }, [reload, refreshMe]);
+
+  const askConflict = useCallback(
+    (name: string, remaining: number, replaceGoesToTrash = false) =>
+      new Promise<ConflictAnswer>((resolve) => setConflict({ name, remaining, replaceGoesToTrash, resolve })),
+    [],
+  );
+
+  const existingFiles = useMemo(() => new Set((listing?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.name)), [listing]);
+  const uploads = useUploadQueue({ dir, existingFiles, askConflict, onUploaded: afterChange });
+
+  const entries = listing?.entries ?? [];
+  const selection = entries.filter((e) => selected.has(e.name));
+
+  function download(items: Entry[]) {
+    if (items.length === 1 && items[0].kind === "file") startDownload(contentUrl(items[0].path));
+    else if (items.length > 0) startDownload(archiveUrl(dir, items.map((e) => e.name)));
+  }
+
+  async function trash(items: Entry[]) {
+    setMessage(null);
+    try {
+      const res = await api.post<{ trashed: TrashEntry[]; failed: { path: string; error: { message: string } }[] }>("/delete", {
+        paths: items.map((e) => e.path),
+      });
+      if (res.failed.length > 0) {
+        setMessage(`Could not move ${res.failed.length} item(s) to the trash: ${res.failed[0].error.message}`);
+      } else {
+        setMessage(`Moved ${res.trashed.length} item${res.trashed.length === 1 ? "" : "s"} to the trash.`);
+      }
+    } catch (err) {
+      setMessage(errorMessage(err));
+    }
+    setSelected(new Set());
+    afterChange();
+  }
+
+  /** Moves or copies each item into `destination`, asking about name conflicts (FR-008). */
+  async function transfer(op: "move" | "copy", items: Entry[], destination: string): Promise<string | null> {
+    let forAll: ConflictChoice | null = null;
+    let done = 0;
+    for (const [i, entry] of items.entries()) {
+      let policy: Conflict = forAll === "replace" || forAll === "keep_both" ? forAll : "fail";
+      for (;;) {
+        try {
+          await api.post(`/${op}`, { from: entry.path, to: joinPath(destination, entry.name), conflict: policy });
+          done++;
+          break;
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "already_exists" && policy === "fail") {
+            const answer: ConflictAnswer =
+              forAll !== null ? { choice: forAll, applyToAll: true } : await askConflict(entry.name, items.length - i - 1, true);
+            if (answer.applyToAll) forAll = answer.choice;
+            if (answer.choice === "skip") break;
+            policy = answer.choice;
+            continue;
+          }
+          afterChange();
+          return errorMessage(err);
+        }
+      }
+    }
+    setSelected(new Set());
+    afterChange();
+    if (done > 0) setMessage(`${op === "move" ? "Moved" : "Copied"} ${done} item${done === 1 ? "" : "s"} to ${destination}.`);
+    return null;
+  }
+
+  function onAction(action: FileAction, items: Entry[]) {
+    switch (action) {
+      case "open":
+        if (items[0]) open(items[0]);
+        break;
+      case "download":
+        download(items);
+        break;
+      case "rename":
+        if (items.length === 1) setPrompt({ kind: "rename", entry: items[0] });
+        break;
+      case "move":
+      case "copy":
+        if (items.length > 0) setPrompt({ kind: "transfer", op: action, entries: items });
+        break;
+      case "delete":
+        void trash(items);
+        break;
+    }
+  }
+
+  function open(entry: Entry) {
+    if (entry.kind === "folder") navigate(folderRoute(entry.path));
+    else download([entry]);
+  }
+
+  const folderName = dir === "/" ? "Files" : dir.split("/").pop()!;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Breadcrumbs path={dir} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {selection.length > 0 && (
+            <>
+              <span className="mr-1 text-xs text-muted-foreground">{selection.length} selected</span>
+              <Button variant="ghost" size="sm" onClick={() => download(selection)}>
+                <Download aria-hidden /> {selection.length === 1 && selection[0].kind === "file" ? "Download" : "Download as ZIP"}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={selection.length !== 1} onClick={() => onAction("rename", selection)}>
+                <Pencil aria-hidden /> Rename
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onAction("move", selection)}>
+                <FolderInput aria-hidden /> Move
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onAction("copy", selection)}>
+                <Copy aria-hidden /> Copy
+              </Button>
+              <Button variant="destructive" size="sm" onClick={() => onAction("delete", selection)}>
+                <Trash2 aria-hidden /> Delete
+              </Button>
+            </>
+          )}
+          <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
+            <FolderPlus aria-hidden /> New folder
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm">
+                <Upload aria-hidden /> Upload <ChevronDown aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Files…</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => folderInput.current?.click()}>Folder…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="More actions">
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={entries.length === 0} onSelect={() => startDownload(archiveUrl(dir))}>
+                Download this folder as ZIP
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={reload}>Refresh</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void uploads.add(sourcesFromInput(e.target.files));
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={(el) => {
+          folderInput.current = el;
+          el?.setAttribute("webkitdirectory", "");
+        }}
+        type="file"
+        hidden
+        onChange={(e) => {
+          void uploads.add(sourcesFromInput(e.target.files));
+          e.target.value = "";
+        }}
+      />
+
+      {message && (
+        <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">
+          {message}
+        </p>
+      )}
+
+      {loadError ? (
+        <div role="alert" className="rounded-md border p-8 text-center text-sm text-muted-foreground">
+          {loadError}{" "}
+          <Button variant="link" onClick={() => navigate("/files")}>
+            Go to your files
+          </Button>
+        </div>
+      ) : (
+        <DropZone label={folderName} onFiles={(sources) => void uploads.add(sources)}>
+          {listing ? (
+            <FileList entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} />
+          ) : (
+            <p className="p-8 text-sm text-muted-foreground">Loading…</p>
+          )}
+        </DropZone>
+      )}
+
+      <div className="fixed right-4 bottom-4 z-20">
+        <UploadQueue items={uploads.items} onClear={uploads.clearFinished} />
+      </div>
+
+      {conflict && (
+        <ConflictDialog
+          open
+          name={conflict.name}
+          remaining={conflict.remaining}
+          replaceGoesToTrash={conflict.replaceGoesToTrash}
+          onChoose={(choice, applyToAll) => {
+            conflict.resolve({ choice, applyToAll });
+            setConflict(null);
+          }}
+        />
+      )}
+
+      {prompt?.kind === "new-folder" && (
+        <PromptDialog
+          title="New folder"
+          label="Folder name"
+          initial=""
+          submitLabel="Create"
+          onClose={() => setPrompt(null)}
+          onSubmit={async (name) => {
+            try {
+              await api.post("/folders", { path: joinPath(dir, name) });
+              afterChange();
+              return null;
+            } catch (err) {
+              return errorMessage(err);
+            }
+          }}
+        />
+      )}
+      {prompt?.kind === "rename" && (
+        <PromptDialog
+          title={`Rename “${prompt.entry.name}”`}
+          label="New name"
+          initial={prompt.entry.name}
+          submitLabel="Rename"
+          onClose={() => setPrompt(null)}
+          onSubmit={async (name) => {
+            if (name === prompt.entry.name) return null;
+            try {
+              await api.post("/move", { from: prompt.entry.path, to: joinPath(dir, name), conflict: "fail" });
+              setSelected(new Set([name]));
+              afterChange();
+              return null;
+            } catch (err) {
+              return errorMessage(err);
+            }
+          }}
+        />
+      )}
+      {prompt?.kind === "transfer" && (
+        <PromptDialog
+          title={`${prompt.op === "move" ? "Move" : "Copy"} ${prompt.entries.length === 1 ? `“${prompt.entries[0].name}”` : `${prompt.entries.length} items`}`}
+          description="Enter the destination folder, for example /Photos/2026. Missing folders are not created."
+          label="Destination folder"
+          initial={dir}
+          submitLabel={prompt.op === "move" ? "Move" : "Copy"}
+          onClose={() => setPrompt(null)}
+          onSubmit={(destination) => transfer(prompt.op, prompt.entries, destination.startsWith("/") ? destination : `/${destination}`)}
+        />
+      )}
+    </div>
+  );
 }

@@ -36,6 +36,9 @@ pub enum Error {
     QuotaExceeded { used: String, limit: String },
     #[error("the server is out of disk space")]
     InsufficientStorage,
+    /// The client stopped sending the request body before it was complete.
+    #[error("the upload was interrupted")]
+    Interrupted,
     #[error("the last enabled administrator cannot be disabled, demoted or deleted")]
     LastAdmin,
     #[error("io error: {0}")]
@@ -60,7 +63,11 @@ impl From<io::Error> for Error {
         }
         match err.kind() {
             io::ErrorKind::NotFound => Error::NotFound,
-            io::ErrorKind::AlreadyExists => Error::AlreadyExists(None),
+            io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty => {
+                Error::AlreadyExists(None)
+            }
+            io::ErrorKind::NotADirectory => Error::WrongKind("a folder in this path is a file"),
+            io::ErrorKind::IsADirectory => Error::WrongKind("this is a folder, not a file"),
             _ => Error::Io(err),
         }
     }

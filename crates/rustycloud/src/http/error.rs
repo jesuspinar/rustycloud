@@ -140,6 +140,7 @@ impl From<CoreError> for ApiError {
                 "insufficient_storage",
                 "The server is out of disk space.",
             ),
+            CoreError::Interrupted => Self::invalid_request("The upload was interrupted."),
             CoreError::LastAdmin => Self::new(
                 StatusCode::CONFLICT,
                 "last_admin",

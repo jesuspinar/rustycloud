@@ -23,6 +23,7 @@ bytes.workspace = true
 futures-util.workspace = true
 dav-server.workspace = true
 sqlx.workspace = true
+cap-std.workspace = true
 rust-embed.workspace = true
 uuid.workspace = true
 time.workspace = true
@@ -41,6 +42,7 @@ base64.workspace = true
 reqwest.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+async_zip.workspace = true
 
 [lints]
 workspace = true
