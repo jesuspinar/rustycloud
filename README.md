@@ -10,16 +10,33 @@ program with the web interface and database built in, and keeps your files as pl
   with its own revocable app password.
 - **Your data stays yours**: files live under `data/users/<name>/files/` exactly as you see them,
   so they remain usable without rustycloud. No telemetry, no outbound connections.
+- **For a household or small team**: the administrator creates accounts, sets per-user storage
+  limits, and can disable or reset an account. Every user sees only their own files.
 - **Secure by default**: no default credentials (first-run setup needs a one-time token),
   Argon2id passwords, throttled sign-ins, path confinement, and credentials never written to logs.
 
 Version 1 is about files only: no calendars, contacts, sharing links or plugins.
 
-> **Status**: in development on branch `001-personal-cloud-mvp`. Browser file management
-> (Story 1) and WebDAV access (Story 2) are done. Still to come: the administrator's user
-> management and storage limits UI (Story 3), changing your own password, the `export` and
-> `admin reset-password` commands, release packaging and install docs. See
-> [the task list](specs/001-personal-cloud-mvp/tasks.md).
+> **Status**: feature-complete for v1 on branch `001-personal-cloud-mvp`; final performance
+> and client sign-off is in progress. See [the task list](specs/001-personal-cloud-mvp/tasks.md).
+
+## Install on a server
+
+[docs/install.md](docs/install.md) goes from a fresh Linux machine to rustycloud behind HTTPS in
+about 15 minutes: a static binary, a hardened systemd unit and an optional Caddy reverse proxy.
+In short:
+
+```bash
+sudo install -m 0755 rustycloud-x86_64-linux-musl /usr/local/bin/rustycloud
+sudo install -D -m 0644 docs/examples/rustycloud.toml /etc/rustycloud/rustycloud.toml
+sudo install -m 0644 docs/examples/rustycloud.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now rustycloud
+sudo cat /var/lib/rustycloud/setup-token     # then open https://<your-server>/setup
+```
+
+Release binaries are built with Nix: `nix build .#x86_64-linux-musl` or
+`nix build .#aarch64-linux-musl` gives one statically linked executable with the web UI inside.
+`nix build` alone builds for the current machine.
 
 ## Run it locally
 
@@ -104,6 +121,23 @@ trusted_proxies = ["127.0.0.1"]
 
 Full reference: [contracts/cli-and-config.md](specs/001-personal-cloud-mvp/contracts/cli-and-config.md).
 
+## Commands
+
+```text
+rustycloud [--config FILE] [serve]                       run the server (the default)
+rustycloud export [--output FILE] [--include-credentials]
+                                                         account, app-password and trash metadata as JSON
+rustycloud admin reset-password USERNAME [--password-stdin]
+                                                         set a new password and end that user's sessions
+```
+
+`export` and `admin` work while the server is running. The export follows
+[export.schema.json](specs/001-personal-cloud-mvp/contracts/export.schema.json) and never
+contains app-password hashes; account password hashes only with `--include-credentials`.
+`admin reset-password` is the way back in for a locked-out administrator: it prompts twice on a
+terminal, or reads one line from stdin. On a systemd install, run both as the service's user
+([docs/install.md](docs/install.md#running-commands-next-to-the-service)).
+
 ## Development
 
 ### Working on the web UI
@@ -137,6 +171,8 @@ scripts/litmus.sh                            # WebDAV conformance against a temp
 
 The two 10 GB large-file tests are skipped by default. Run them with
 `cargo test -- --ignored large_file`; they need about 10 GB of free disk.
+`scripts/perf.sh <binary> <work dir>` runs the transfer, large-folder and 1 GB-memory checks;
+the latest results are in [perf-results.md](specs/001-personal-cloud-mvp/perf-results.md).
 
 ### Layout
 
@@ -144,6 +180,8 @@ The two 10 GB large-file tests are skipped by default. Run them with
 crates/rustycloud-core/   domain logic, no HTTP: config, accounts, auth, storage, trash, quota
 crates/rustycloud/        HTTP layer (axum): web API, WebDAV, embedded UI, the binary, integration tests
 frontend/                 web UI (React, TypeScript, shadcn/ui, Vite)
+docs/                     server install guide and example systemd, Caddy and config files
+flake.nix                 dev shell and packages (native, static x86_64/aarch64 musl)
 scripts/litmus.sh         WebDAV conformance run
 specs/001-personal-cloud-mvp/
                           specification, plan, research, data model, contracts and tasks

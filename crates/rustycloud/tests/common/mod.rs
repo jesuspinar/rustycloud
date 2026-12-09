@@ -47,11 +47,16 @@ impl Write for LogWriter {
 
 /// A subscriber that writes every event at DEBUG and above into a buffer.
 pub fn capture_logs() -> (tracing::Dispatch, LogBuffer) {
+    capture_logs_at(tracing::Level::DEBUG)
+}
+
+/// A subscriber that writes every event at `level` and above into a buffer.
+pub fn capture_logs_at(level: tracing::Level) -> (tracing::Dispatch, LogBuffer) {
     let buf = LogBuffer::default();
     let inner = Arc::clone(&buf.0);
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_max_level(tracing::Level::DEBUG)
+        .with_max_level(level)
         .with_writer(move || LogWriter(Arc::clone(&inner)))
         .finish();
     (tracing::Dispatch::new(subscriber), buf)
@@ -81,7 +86,15 @@ impl TestServer {
     }
 
     pub async fn start_with(customize: impl FnOnce(&mut Config)) -> Self {
-        let (dispatch, logs) = capture_logs();
+        Self::start_logging_at(tracing::Level::DEBUG, customize).await
+    }
+
+    /// A fresh server whose logs are captured at `level` and above.
+    pub async fn start_logging_at(
+        level: tracing::Level,
+        customize: impl FnOnce(&mut Config),
+    ) -> Self {
+        let (dispatch, logs) = capture_logs_at(level);
         let guard = tracing::dispatcher::set_default(&dispatch);
         let data_dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

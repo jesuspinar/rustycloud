@@ -1,0 +1,16 @@
+# /etc/caddy/Caddyfile: HTTPS in front of rustycloud.
+#
+# Caddy obtains and renews a certificate for the name below automatically (ports 80 and 443
+# must be reachable from the internet and the DNS name must point at this machine). It adds
+# X-Forwarded-For and X-Forwarded-Proto, which rustycloud trusts because 127.0.0.1 is listed in
+# its `trusted_proxies`.
+
+cloud.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		# Stream downloads to the client as they are read, without buffering.
+		flush_interval -1
+	}
+
+	# Caddy sets no request-body limit by default, so multi-gigabyte uploads pass through.
+	# rustycloud sets its own security headers (CSP, nosniff, frame options); nothing to add.
+}

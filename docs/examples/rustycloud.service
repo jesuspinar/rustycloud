@@ -1,0 +1,64 @@
+# /etc/systemd/system/rustycloud.service: a hardened unit for rustycloud.
+#
+# systemd allocates an unprivileged user while the service runs (DynamicUser) and gives it one
+# writable directory, /var/lib/rustycloud (StateDirectory). The rest of the file system is
+# read-only to it, and it holds no capabilities. See docs/install.md.
+
+[Unit]
+Description=rustycloud self-hosted file cloud
+Documentation=https://github.com/jesuspinar/rustycloud/blob/main/docs/install.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/rustycloud --config /etc/rustycloud/rustycloud.toml serve
+Restart=on-failure
+RestartSec=2s
+# rustycloud finishes in-flight requests for up to 10 s after SIGTERM.
+TimeoutStopSec=15s
+
+# Identity and storage
+DynamicUser=yes
+User=rustycloud
+StateDirectory=rustycloud
+StateDirectoryMode=0700
+UMask=0077
+
+# File system
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# Kernel and privileges
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+
+# Network and system calls: TCP/IP for clients, nothing else.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+# Many folders and transfers at once need more than the default 1024 descriptors.
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

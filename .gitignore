@@ -21,3 +21,7 @@ frontend/dist/*
 # Local runtime data and in-progress uploads
 /data/
 *.part
+
+# Nix build outputs
+/result
+/result-*

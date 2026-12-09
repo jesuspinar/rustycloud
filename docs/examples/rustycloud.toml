@@ -1,0 +1,23 @@
+# /etc/rustycloud/rustycloud.toml: example configuration for a server behind a reverse proxy.
+# Every key is optional. Environment variables RUSTYCLOUD_<KEY> override this file, with `__`
+# for nesting (e.g. RUSTYCLOUD_LOG__LEVEL=debug).
+# Reference: specs/001-personal-cloud-mvp/contracts/cli-and-config.md
+
+# Listen on loopback only: the reverse proxy (Caddy) is the only client.
+listen = "127.0.0.1:8080"
+
+# Database and user files. Matches StateDirectory=rustycloud in the systemd unit.
+data_dir = "/var/lib/rustycloud"
+
+# The address people type in their browser. With https://, session cookies are always Secure.
+public_url = "https://cloud.example.com"
+
+# The reverse proxy on this machine. Its X-Forwarded-For / X-Forwarded-Proto headers are
+# trusted, so sign-in throttling sees each client's own IP instead of the proxy's.
+trusted_proxies = ["127.0.0.1", "::1"]
+
+[log]
+# error, warn, info, debug or trace
+level = "info"
+# "text" reads well in `journalctl`; "json" suits log shippers.
+format = "text"
