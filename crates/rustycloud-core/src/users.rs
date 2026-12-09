@@ -4,6 +4,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
 
+use crate::auth::sessions;
 use crate::clock::format_rfc3339;
 use crate::storage::dirs::Storage;
 use crate::{Error, Result};
@@ -190,6 +191,142 @@ pub async fn count(pool: &SqlitePool) -> Result<i64> {
         .await?)
 }
 
+/// What an administrator changes about an account. `None` leaves a field as it is; for
+/// `quota_bytes`, `Some(None)` removes the limit.
+#[derive(Clone, Debug, Default)]
+pub struct Changes {
+    pub enabled: Option<bool>,
+    pub role: Option<Role>,
+    pub quota_bytes: Option<Option<i64>>,
+}
+
+/// Starts a write transaction that takes SQLite's write lock at once, so the last-admin check
+/// and the change it guards cannot interleave with another change.
+async fn begin_write(pool: &SqlitePool) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+    Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
+}
+
+async fn get_in(conn: &mut sqlx::SqliteConnection, id: i64) -> Result<Option<User>> {
+    let row: Option<UserRow> = sqlx::query_as(user_select!("WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    row.map(from_row).transpose()
+}
+
+/// Refuses a change that would leave no enabled administrator (data-model.md User).
+async fn ensure_other_admin(conn: &mut sqlx::SqliteConnection, user: &User) -> Result<()> {
+    if !(user.enabled && user.is_admin()) {
+        return Ok(());
+    }
+    let others: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1 AND id != ?",
+    )
+    .bind(user.id)
+    .fetch_one(conn)
+    .await?;
+    if others == 0 {
+        Err(Error::LastAdmin)
+    } else {
+        Ok(())
+    }
+}
+
+/// Enables or disables an account, changes its role or its storage limit (data-model.md User
+/// state transitions). Disabling ends all of the user's sessions; app passwords are kept and
+/// refused while the account is disabled. The last enabled admin cannot be disabled or
+/// demoted.
+pub async fn update(
+    pool: &SqlitePool,
+    id: i64,
+    changes: Changes,
+    now: OffsetDateTime,
+) -> Result<User> {
+    if let Some(quota) = changes.quota_bytes {
+        validate_quota(quota)?;
+    }
+    let mut tx = begin_write(pool).await?;
+    let user = get_in(&mut tx, id).await?.ok_or(Error::NotFound)?;
+    let enabled = changes.enabled.unwrap_or(user.enabled);
+    let role = changes.role.unwrap_or(user.role);
+    let quota_bytes = changes.quota_bytes.unwrap_or(user.quota_bytes);
+    if !(enabled && role == Role::Admin) {
+        ensure_other_admin(&mut tx, &user).await?;
+    }
+    sqlx::query(
+        "UPDATE users SET enabled = ?, role = ?, quota_bytes = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(enabled)
+    .bind(role.as_str())
+    .bind(quota_bytes)
+    .bind(format_rfc3339(now))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if user.enabled && !enabled {
+        sessions::delete_all_for_user(&mut *tx, id, None).await?;
+    }
+    let updated = get_in(&mut tx, id).await?.ok_or(Error::NotFound)?;
+    tx.commit().await?;
+    Ok(updated)
+}
+
+/// Sets a new password hash and ends the user's sessions, except `keep` (the session making a
+/// self-service change). Used by the admin reset, the CLI reset and the password change.
+pub async fn set_password(
+    pool: &SqlitePool,
+    id: i64,
+    password_hash: &str,
+    keep: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let done = sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+        .bind(password_hash)
+        .bind(format_rfc3339(now))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+    sessions::delete_all_for_user(&mut *tx, id, keep).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Deletes an account: its row (sessions, app passwords and trash rows go with it through
+/// `ON DELETE CASCADE`) and `users/<name>/`. The last enabled admin cannot be deleted. Returns
+/// the deleted user.
+///
+/// The directory is first renamed out of the way inside the transaction, so either both the
+/// row and the files are gone or neither is. Its contents are removed after the commit; if
+/// that fails, the leftover is removed at the next startup.
+pub async fn delete(pool: &SqlitePool, storage: &Storage, id: i64) -> Result<User> {
+    let mut tx = begin_write(pool).await?;
+    let user = get_in(&mut tx, id).await?.ok_or(Error::NotFound)?;
+    ensure_other_admin(&mut tx, &user).await?;
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let retired = storage.retire_user(user.id, &user.username).await?;
+    if let Err(e) = tx.commit().await {
+        if let Some(retired) = retired
+            && let Err(undo) = storage.unretire_user(retired, &user.username).await
+        {
+            tracing::error!(user = %user.username, error = %undo, "could not restore the directory of an account whose deletion failed");
+        }
+        return Err(e.into());
+    }
+    if let Some(retired) = retired
+        && let Err(e) = storage.remove_retired(retired).await
+    {
+        tracing::warn!(user = %user.username, error = %e, "could not remove a deleted account's files; they are removed at the next startup");
+    }
+    Ok(user)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +416,218 @@ mod tests {
             .collect();
         assert_eq!(names, ["alice", "bob"]);
         assert_eq!(count(&pool).await.unwrap(), 2);
+    }
+
+    async fn setup() -> (tempfile::TempDir, SqlitePool, Storage) {
+        let data = tempfile::tempdir().unwrap();
+        // A file database with several connections, so concurrent changes really interleave.
+        let pool = db::open(data.path()).await.unwrap();
+        let storage = Storage::open(data.path()).unwrap();
+        (data, pool, storage)
+    }
+
+    async fn add(pool: &SqlitePool, storage: &Storage, name: &str, role: Role) -> User {
+        create(
+            pool,
+            storage,
+            name,
+            "$argon2id$x",
+            role,
+            None,
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .unwrap()
+    }
+
+    fn set(enabled: Option<bool>, role: Option<Role>) -> Changes {
+        Changes {
+            enabled,
+            role,
+            quota_bytes: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn update_changes_only_given_fields_and_ends_sessions_on_disable() {
+        let (_d, pool, storage) = setup().await;
+        let now = OffsetDateTime::now_utc();
+        add(&pool, &storage, "alice", Role::Admin).await;
+        let bob = add(&pool, &storage, "bob", Role::User).await;
+        let token = sessions::create(&pool, bob.id, now).await.unwrap();
+
+        let later = now + time::Duration::minutes(5);
+        let changes = Changes {
+            quota_bytes: Some(Some(500)),
+            ..Changes::default()
+        };
+        let b = update(&pool, bob.id, changes, later).await.unwrap();
+        assert_eq!(
+            (b.quota_bytes, b.enabled, b.role),
+            (Some(500), true, Role::User)
+        );
+        assert_ne!(b.updated_at, b.created_at);
+        assert_eq!(
+            sessions::validate(&pool, &token, now).await.unwrap(),
+            Some(bob.id)
+        );
+
+        let b = update(&pool, bob.id, set(Some(false), None), now)
+            .await
+            .unwrap();
+        assert!(!b.enabled && b.quota_bytes == Some(500));
+        assert_eq!(sessions::validate(&pool, &token, now).await.unwrap(), None);
+
+        let changes = Changes {
+            quota_bytes: Some(None),
+            ..set(Some(true), Some(Role::Admin))
+        };
+        let b = update(&pool, bob.id, changes, now).await.unwrap();
+        assert!(b.enabled && b.is_admin() && b.quota_bytes.is_none());
+
+        let bad = Changes {
+            quota_bytes: Some(Some(0)),
+            ..Changes::default()
+        };
+        assert!(matches!(
+            update(&pool, bob.id, bad, now).await,
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            update(&pool, 999, Changes::default(), now).await,
+            Err(Error::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_last_enabled_admin_cannot_be_disabled_demoted_or_deleted() {
+        let (_d, pool, storage) = setup().await;
+        let now = OffsetDateTime::now_utc();
+        let alice = add(&pool, &storage, "alice", Role::Admin).await;
+        let carol = add(&pool, &storage, "carol", Role::Admin).await;
+        update(&pool, carol.id, set(Some(false), None), now)
+            .await
+            .unwrap();
+
+        for changes in [set(Some(false), None), set(None, Some(Role::User))] {
+            assert!(matches!(
+                update(&pool, alice.id, changes, now).await,
+                Err(Error::LastAdmin)
+            ));
+        }
+        assert!(matches!(
+            delete(&pool, &storage, alice.id).await,
+            Err(Error::LastAdmin)
+        ));
+        // Changes that keep her an enabled admin are fine.
+        update(&pool, alice.id, set(Some(true), Some(Role::Admin)), now)
+            .await
+            .unwrap();
+        // A disabled admin can be deleted.
+        delete(&pool, &storage, carol.id).await.unwrap();
+        assert!(get(&pool, alice.id).await.unwrap().unwrap().enabled);
+    }
+
+    #[tokio::test]
+    async fn concurrent_changes_never_leave_zero_enabled_admins() {
+        let (_d, pool, storage) = setup().await;
+        let now = OffsetDateTime::now_utc();
+        let a = add(&pool, &storage, "alice", Role::Admin).await;
+        let c = add(&pool, &storage, "carol", Role::Admin).await;
+        for round in 0..20 {
+            let (x, y) = if round % 2 == 0 {
+                tokio::join!(
+                    update(&pool, a.id, set(Some(false), None), now),
+                    update(&pool, c.id, set(None, Some(Role::User)), now),
+                )
+            } else {
+                let (x, y) = tokio::join!(
+                    update(&pool, a.id, set(Some(false), None), now),
+                    delete(&pool, &storage, c.id),
+                );
+                (x, y.map(|_| c.clone()))
+            };
+            assert!(
+                x.is_ok() || y.is_ok(),
+                "one of them goes through: {x:?} {y:?}"
+            );
+            assert!(x.is_err() || y.is_err(), "round {round}: both went through");
+            let left: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(left, 1);
+            if round % 2 == 1 && y.is_ok() {
+                return; // carol is gone; nothing left to race.
+            }
+            sqlx::query("UPDATE users SET enabled = 1, role = 'admin'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn set_password_ends_sessions_except_the_kept_one() {
+        let (_d, pool, storage) = setup().await;
+        let now = OffsetDateTime::now_utc();
+        let bob = add(&pool, &storage, "bob", Role::User).await;
+        let s1 = sessions::create(&pool, bob.id, now).await.unwrap();
+        let s2 = sessions::create(&pool, bob.id, now).await.unwrap();
+        set_password(&pool, bob.id, "$argon2id$new", Some(&s1), now)
+            .await
+            .unwrap();
+        assert_eq!(
+            get(&pool, bob.id).await.unwrap().unwrap().password_hash,
+            "$argon2id$new"
+        );
+        assert!(sessions::validate(&pool, &s1, now).await.unwrap().is_some());
+        assert!(sessions::validate(&pool, &s2, now).await.unwrap().is_none());
+        set_password(&pool, bob.id, "$argon2id$newer", None, now)
+            .await
+            .unwrap();
+        assert!(sessions::validate(&pool, &s1, now).await.unwrap().is_none());
+        assert!(matches!(
+            set_password(&pool, 999, "$argon2id$x", None, now).await,
+            Err(Error::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_rows_and_files() {
+        let (data, pool, storage) = setup().await;
+        let now = OffsetDateTime::now_utc();
+        add(&pool, &storage, "alice", Role::Admin).await;
+        let bob = add(&pool, &storage, "bob", Role::User).await;
+        std::fs::write(data.path().join("users/bob/files/a.txt"), b"a").unwrap();
+        sessions::create(&pool, bob.id, now).await.unwrap();
+        crate::auth::app_passwords::create(&pool, bob.id, "phone", now)
+            .await
+            .unwrap();
+
+        let gone = delete(&pool, &storage, bob.id).await.unwrap();
+        assert_eq!(gone.username, "bob");
+        assert!(get(&pool, bob.id).await.unwrap().is_none());
+        for table in ["sessions", "app_passwords", "trash_entries"] {
+            let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM {table} WHERE user_id = ?"
+            )))
+            .bind(bob.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        let left: Vec<_> = std::fs::read_dir(data.path().join("users"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["alice"]);
+        assert!(matches!(
+            delete(&pool, &storage, bob.id).await,
+            Err(Error::NotFound)
+        ));
     }
 }

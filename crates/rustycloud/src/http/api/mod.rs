@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{delete, get, post};
 use rustycloud_core::users::User;
@@ -13,6 +15,7 @@ use crate::AppState;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::middleware::{csrf, require_auth};
 
+pub mod admin;
 pub mod app_passwords;
 pub mod files;
 pub mod me;
@@ -25,6 +28,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     // fallback, so unknown routes also answer 401 to anonymous requests.
     let protected = Router::new()
         .route("/me", get(me::get_me))
+        .route("/me/password", axum::routing::put(me::change_password))
         .route(
             "/me/app-passwords",
             get(app_passwords::list).post(app_passwords::create),
@@ -47,6 +51,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/trash", get(trash::list).delete(trash::empty))
         .route("/trash/{id}", delete(trash::delete))
         .route("/trash/{id}/restore", post(trash::restore))
+        .route("/admin/users", get(admin::list).post(admin::create))
+        .route(
+            "/admin/users/{id}",
+            axum::routing::patch(admin::update).delete(admin::delete),
+        )
+        .route("/admin/users/{id}/password", post(admin::reset_password))
         .fallback(async || ApiError::not_found())
         .layer(from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
@@ -79,5 +89,24 @@ impl Me {
             quota_bytes: user.quota_bytes,
             used_bytes,
         })
+    }
+}
+
+/// `Json` whose rejections (malformed JSON, a missing or mistyped field) are `400
+/// invalid_request` with the reason, as contracts/openapi.yaml `Invalid` says.
+pub struct ApiJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    axum::Json<T>: FromRequest<S, Rejection = JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Json::<T>::from_request(req, state).await {
+            Ok(axum::Json(value)) => Ok(Self(value)),
+            Err(rejection) => Err(ApiError::invalid_request(rejection.body_text())),
+        }
     }
 }

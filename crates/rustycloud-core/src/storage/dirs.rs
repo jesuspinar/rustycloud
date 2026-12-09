@@ -20,6 +20,9 @@ pub const USERS_DIR: &str = "users";
 pub const FILES: &str = "files";
 pub const TRASH: &str = "trash";
 pub const UPLOADS: &str = "uploads";
+/// Prefix of a deleted account's directory while it is being removed. Usernames cannot start
+/// with `.`, so it never collides with an account.
+const RETIRED_PREFIX: &str = ".deleted-";
 
 /// The storage root (`<data_dir>/users`) and a cache of opened per-user handles.
 pub struct Storage {
@@ -93,18 +96,72 @@ impl Storage {
 
     /// Deletes `users/<name>/` and everything in it, and forgets the cached handles.
     pub async fn remove_user(&self, user_id: i64, username: &str) -> Result<()> {
+        if let Some(retired) = self.retire_user(user_id, username).await? {
+            self.remove_retired(retired).await?;
+        }
+        Ok(())
+    }
+
+    /// Step one of deleting an account: renames `users/<name>/` to a name no account can have
+    /// (`.deleted-<id>-<name>`), so the username is free at once and a later account with the
+    /// same name never sees these files. Forgets the cached handles. Returns the new name, or
+    /// `None` if the user had no directory.
+    pub async fn retire_user(&self, user_id: i64, username: &str) -> Result<Option<String>> {
         self.cache
             .lock()
             .expect("storage cache poisoned")
             .remove(&user_id);
         let users = Arc::clone(&self.users);
         let name = username.to_string();
-        blocking(move || match users.remove_dir_all(&name) {
+        let retired = format!("{RETIRED_PREFIX}{user_id}-{username}");
+        blocking(move || match users.rename(&name, &users, &retired) {
+            Ok(()) => Ok(Some(retired)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        })
+        .await
+    }
+
+    /// Undoes `retire_user` (the account deletion could not be completed).
+    pub async fn unretire_user(&self, retired: String, username: &str) -> Result<()> {
+        let users = Arc::clone(&self.users);
+        let name = username.to_string();
+        blocking(move || Ok(users.rename(&retired, &users, &name)?)).await
+    }
+
+    /// Step two of deleting an account: removes a retired directory and everything in it.
+    pub async fn remove_retired(&self, retired: String) -> Result<()> {
+        let users = Arc::clone(&self.users);
+        blocking(move || match users.remove_dir_all(&retired) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
         })
         .await
+    }
+
+    /// Removes retired directories left behind when a removal failed or was interrupted.
+    /// Returns how many were removed.
+    pub async fn remove_all_retired(&self) -> Result<usize> {
+        let users = Arc::clone(&self.users);
+        let names = blocking(move || {
+            let mut names = Vec::new();
+            for entry in users.entries()? {
+                let name = entry?.file_name();
+                if let Some(name) = name.to_str()
+                    && name.starts_with(RETIRED_PREFIX)
+                {
+                    names.push(name.to_string());
+                }
+            }
+            Ok(names)
+        })
+        .await?;
+        let n = names.len();
+        for name in names {
+            self.remove_retired(name).await?;
+        }
+        Ok(n)
     }
 
     /// Every cached user, for background jobs.
@@ -235,6 +292,34 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b), "one handle (and commit lock) per user");
         storage.remove_user(1, "alice").await.unwrap();
         assert!(!data.path().join("users/alice").exists());
+        assert_eq!(
+            std::fs::read_dir(data.path().join("users"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn retired_directories_free_the_name_and_are_swept() {
+        let data = tempfile::tempdir().unwrap();
+        let storage = Storage::open(data.path()).unwrap();
+        storage.create_user_dirs("bob").await.unwrap();
+        std::fs::write(data.path().join("users/bob/files/old.txt"), b"old").unwrap();
+        let retired = storage.retire_user(2, "bob").await.unwrap().unwrap();
+        assert_eq!(retired, ".deleted-2-bob");
+        assert!(!data.path().join("users/bob").exists());
+        assert!(storage.retire_user(2, "bob").await.unwrap().is_none());
+
+        storage.unretire_user(retired, "bob").await.unwrap();
+        assert!(data.path().join("users/bob/files/old.txt").exists());
+
+        storage.retire_user(2, "bob").await.unwrap();
+        storage.create_user_dirs("bob").await.unwrap();
+        assert!(!data.path().join("users/bob/files/old.txt").exists());
+        assert_eq!(storage.remove_all_retired().await.unwrap(), 1);
+        assert!(!data.path().join("users/.deleted-2-bob").exists());
+        assert!(data.path().join("users/bob/files").is_dir());
     }
 
     #[tokio::test]

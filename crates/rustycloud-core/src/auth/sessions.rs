@@ -1,6 +1,6 @@
 //! Web sessions: a SHA-256 of a 256-bit cookie token, 14-day sliding expiry (research R6).
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use time::{Duration, OffsetDateTime};
 
 use crate::Result;
@@ -64,8 +64,9 @@ pub async fn delete(pool: &SqlitePool, token: &str) -> Result<()> {
 }
 
 /// Ends every session of a user, optionally keeping the one making the request (FR-015).
+/// Takes a pool or a transaction, so it can be part of a larger change.
 pub async fn delete_all_for_user(
-    pool: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     user_id: i64,
     keep: Option<&str>,
 ) -> Result<()> {
@@ -73,7 +74,7 @@ pub async fn delete_all_for_user(
     sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
         .bind(user_id)
         .bind(&keep_hash[..])
-        .execute(pool)
+        .execute(db)
         .await?;
     Ok(())
 }

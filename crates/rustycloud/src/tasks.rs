@@ -17,6 +17,7 @@ pub const STALE_UPLOAD_AGE: Duration = Duration::from_hours(24);
 pub async fn startup(state: &AppState) {
     reconcile_trash(state).await;
     cleanup_stale_uploads(state).await;
+    remove_deleted_accounts(state).await;
     let s = state.clone();
     tokio::spawn(
         async move {
@@ -26,6 +27,15 @@ pub async fn startup(state: &AppState) {
         }
         .in_current_span(),
     );
+}
+
+/// Removes the files of deleted accounts whose removal did not finish (`users::delete`).
+pub async fn remove_deleted_accounts(state: &AppState) {
+    match state.storage.remove_all_retired().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "removed leftover files of deleted accounts"),
+        Err(e) => tracing::warn!(error = %e, "could not remove leftover files of deleted accounts"),
+    }
 }
 
 /// Recounts every user's storage usage (research R12).

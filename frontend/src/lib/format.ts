@@ -29,3 +29,19 @@ export function parentPath(path: string): string {
 export function joinPath(dir: string, name: string): string {
   return dir === "/" ? `/${name}` : `${dir}/${name}`;
 }
+
+const SIZE_UNITS: Record<string, number> = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 };
+
+/**
+ * Reads a storage limit typed by a person: "500 MB", "10gb", "1.5 TB" (decimal units, as
+ * `formatBytes` writes them; a bare number means GB). Empty means no limit (`null`).
+ * Returns `undefined` when the text is not a positive size.
+ */
+export function parseSize(text: string): number | null | undefined {
+  const t = text.trim().toLowerCase().replace(",", ".");
+  if (t === "") return null;
+  const m = t.match(/^(\d+(?:\.\d+)?)\s*(b|kb|mb|gb|tb)?$/);
+  if (!m) return undefined;
+  const bytes = Math.round(Number(m[1]) * SIZE_UNITS[m[2] ?? "gb"]);
+  return bytes >= 1 && Number.isSafeInteger(bytes) ? bytes : undefined;
+}
