@@ -2,6 +2,7 @@ import { LockKeyhole } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { ApiError, api } from "@/api/client";
 import { FormError } from "@/components/AuthCard";
+import { Appearance } from "@/components/Appearance";
 import { AppPasswords } from "@/components/AppPasswords";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,13 +78,14 @@ function ChangePassword() {
   );
 }
 
-/** Account settings: password and app passwords. */
+/** Settings: password, app passwords and appearance. */
 export function Settings() {
   return (
     <div className="grid max-w-3xl gap-8">
       <h1 className="text-lg font-semibold">Settings</h1>
       <ChangePassword />
       <AppPasswords />
+      <Appearance />
     </div>
   );
 }

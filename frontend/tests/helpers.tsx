@@ -38,12 +38,32 @@ export const ME = { id: 1, username: "alice", role: "admin", quota_bytes: null, 
 
 type Viewport = "narrow" | "wide";
 const listeners = new Set<() => void>();
+const schemeListeners = new Set<() => void>();
 let current: Viewport = "wide";
+let deviceDark = false;
+
+const SCHEME_QUERY = "prefers-color-scheme: dark";
 
 function matches(query: string): boolean {
+  if (query.includes(SCHEME_QUERY)) return deviceDark;
   if (query.includes("max-width")) return current === "narrow";
   if (query.includes("pointer: coarse")) return current === "narrow";
   return false;
+}
+
+/** Stubs `matchMedia`: viewport queries follow `setViewport`, the color-scheme query `setDeviceDark`. */
+function stubMatchMedia() {
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const set = query.includes(SCHEME_QUERY) ? schemeListeners : listeners;
+    return {
+      get matches() {
+        return matches(query);
+      },
+      media: query,
+      addEventListener: (_: string, fn: () => void) => set.add(fn),
+      removeEventListener: (_: string, fn: () => void) => set.delete(fn),
+    };
+  });
 }
 
 /**
@@ -54,19 +74,38 @@ export function setViewport(kind: Viewport) {
   current = kind;
   listeners.clear();
   vi.stubGlobal("innerWidth", kind === "narrow" ? 390 : 1280);
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    get matches() {
-      return matches(query);
-    },
-    media: query,
-    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
-    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
-  }));
+  stubMatchMedia();
 }
 
-/** Switches the stubbed viewport and notifies every `matchMedia` listener (rotation or resize). */
+/** Switches the stubbed viewport and notifies every viewport `matchMedia` listener (rotation or resize). */
 export function fireViewportChange(kind: Viewport) {
   current = kind;
   vi.stubGlobal("innerWidth", kind === "narrow" ? 390 : 1280);
   for (const fn of [...listeners]) fn();
+}
+
+/** Pretends the device reports a dark (or light) preference (feature 003, research R8). */
+export function setDeviceDark(dark: boolean) {
+  deviceDark = dark;
+  schemeListeners.clear();
+  stubMatchMedia();
+}
+
+/** Switches the device's light/dark preference and notifies the color-scheme listeners only. */
+export function fireDeviceChange(dark: boolean) {
+  deviceDark = dark;
+  for (const fn of [...schemeListeners]) fn();
+}
+
+/** Removes every trace of an applied appearance and the stored choice (feature 003). */
+export function resetAppearanceDom() {
+  try {
+    localStorage.clear();
+  } catch {
+    // Storage may be stubbed to throw by a test.
+  }
+  const html = document.documentElement;
+  html.classList.remove("dark");
+  html.style.colorScheme = "";
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.remove());
 }

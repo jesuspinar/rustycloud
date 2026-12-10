@@ -1,0 +1,112 @@
+/// <reference types="node" />
+/**
+ * WCAG 2.1 AA contrast of the color tokens in both appearances (FR-009, SC-005, contract C7).
+ * Reads the `:root` (light) and `.dark` token blocks straight from `src/index.css`.
+ */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+// Vitest blanks CSS modules even with `?raw`, so read the stylesheet from disk.
+const css = readFileSync(path.join(import.meta.dirname, "../src/index.css"), "utf8");
+
+type RGB = [number, number, number];
+type RGBA = { rgb: RGB; alpha: number };
+
+/** Custom properties declared in the first `selector { … }` block. */
+function tokens(selector: string): Map<string, string> {
+  const start = css.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`no ${selector} block in index.css`);
+  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start));
+  const out = new Map<string, string>();
+  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out.set(m[1], m[2].trim());
+  return out;
+}
+
+function num(s: string): number {
+  return s.endsWith("%") ? parseFloat(s) / 100 : parseFloat(s);
+}
+
+/** `oklch(L C H [/ A])` → gamma-encoded sRGB in 0–1 (OKLab → linear sRGB → sRGB), clamped. */
+function oklch(value: string): RGBA {
+  const m = value.match(/^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)\s*(?:\/\s*([^\s)]+))?\s*\)$/);
+  if (!m) throw new Error(`not an oklch() color: ${value}`);
+  const [L, C, H] = [num(m[1]), num(m[2]), parseFloat(m[3])];
+  const alpha = m[4] === undefined ? 1 : num(m[4]);
+  const a = C * Math.cos((H * Math.PI) / 180);
+  const b = C * Math.sin((H * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear: RGB = [
+    4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s,
+  ];
+  const encode = (c: number) => {
+    const x = Math.min(1, Math.max(0, c));
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+  };
+  return { rgb: linear.map(encode) as RGB, alpha };
+}
+
+/** Browsers blend in gamma-encoded sRGB. */
+function over(fg: RGBA, bg: RGB): RGB {
+  return fg.rgb.map((c, i) => c * fg.alpha + bg[i] * (1 - fg.alpha)) as RGB;
+}
+
+function luminance([r, g, b]: RGB): number {
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function ratio(a: RGB, b: RGB): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Contract C7: foreground, backgrounds, minimum ratio. */
+const PAIRS: [string, string[], number][] = [
+  ["--foreground", ["--background"], 4.5],
+  ["--muted-foreground", ["--background", "--muted", "--card"], 4.5],
+  ["--card-foreground", ["--card"], 4.5],
+  ["--popover-foreground", ["--popover"], 4.5],
+  ["--primary-foreground", ["--primary"], 4.5],
+  ["--secondary-foreground", ["--secondary"], 4.5],
+  ["--accent-foreground", ["--accent"], 4.5],
+  ["--sidebar-foreground", ["--sidebar"], 4.5],
+  ["--sidebar-accent-foreground", ["--sidebar-accent"], 4.5],
+  ["--destructive", ["--background", "--card", "--popover"], 4.5],
+  ["--input", ["--background"], 3],
+  ["--ring", ["--background", "--card", "--popover"], 3],
+  ["--sidebar-ring", ["--sidebar"], 3],
+  ["--primary", ["--background"], 3],
+];
+
+const LIGHT = tokens(":root");
+const THEMES = { light: LIGHT, dark: new Map([...LIGHT, ...tokens(".dark")]) };
+
+const CASES = Object.entries(THEMES).flatMap(([theme, t]) =>
+  PAIRS.flatMap(([fg, bgs, min]) => bgs.map((bg) => ({ theme, fg, bg, min, t }))),
+);
+
+describe("oklch conversion", () => {
+  it("matches known sRGB values", () => {
+    const hex = (v: string) =>
+      over(oklch(v), [0, 0, 0])
+        .map((c) => Math.round(c * 255).toString(16).padStart(2, "0"))
+        .join("");
+    expect(hex("oklch(1 0 0)")).toBe("ffffff");
+    expect(hex("oklch(0 0 0)")).toBe("000000");
+    expect(hex("oklch(0.145 0 0)")).toBe("0a0a0a");
+    expect(hex("oklch(0.556 0 0)")).toBe("737373");
+  });
+});
+
+describe("token contrast (FR-009, contract C7)", () => {
+  it.each(CASES)("$theme: $fg on $bg ≥ $min", ({ theme, fg, bg, min, t }) => {
+    const background = over(oklch(t.get(bg)!), [1, 1, 1]);
+    const r = ratio(over(oklch(t.get(fg)!), background), background);
+    expect(r, `${theme} ${fg} on ${bg}: ${r.toFixed(2)}:1, needs ${min}:1`).toBeGreaterThanOrEqual(min);
+  });
+});

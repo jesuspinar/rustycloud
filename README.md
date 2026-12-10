@@ -4,7 +4,8 @@ A small, self-hosted file cloud: a deliberately small alternative to Nextcloud. 
 program with the web interface and database built in, and keeps your files as plain files on disk.
 
 - **Files in the browser**: upload files and whole folders (drag and drop), rename, move,
-  copy, download (also as ZIP), and a trash that keeps deleted items for 30 days.
+  copy, download (also as ZIP), and a trash that keeps deleted items for 30 days. The interface
+  follows your device's light or dark mode, or keeps one fixed under **Settings → Appearance**.
 - **Files in the apps you already use**: file managers (GNOME Files, Dolphin, Finder, Windows
   Explorer), phone apps and sync tools such as rclone connect over **WebDAV**, each device
   with its own revocable app password.
