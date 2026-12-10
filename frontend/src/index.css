@@ -139,3 +139,18 @@
     @apply font-sans;
     }
 }
+/*
+ * The image viewer's stage (spec 004 FR-009, research R3): the same fixed neutral backdrop in
+ * both appearances, so photos keep their real colors, and a checkerboard behind the image
+ * itself so transparent areas stay visible (a black logo on transparency is not lost).
+ */
+@layer components {
+  .viewer-checkerboard {
+    background-color: #1c1c1c;
+  }
+  .viewer-checkerboard img {
+    background-color: #c4c4c4;
+    background-image: conic-gradient(#9e9e9e 25%, transparent 0 50%, #9e9e9e 0 75%, transparent 0);
+    background-size: 16px 16px;
+  }
+}

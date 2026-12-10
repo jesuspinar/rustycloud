@@ -79,7 +79,8 @@ describe("FileListNarrow selection mode (Story 3, FR-006)", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Actions for a.jpg" }));
     menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent).slice(0, 2)).toEqual(["Download", "Select"]);
+    // A viewable file opens in the viewer and can still be downloaded (spec 004 R9, FR-003).
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent).slice(0, 3)).toEqual(["Open", "Download", "Select"]);
   });
 
   it("acts on that item only from its menu while selecting (data-model.md Selection mode)", async () => {

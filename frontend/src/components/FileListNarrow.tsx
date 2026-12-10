@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { File, Folder, MoreVertical } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { Entry } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,22 +12,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useGridSelection, type FileAction } from "@/hooks/use-grid-selection";
+import { useGridSelection, type FileAction, type FileListHandle } from "@/hooks/use-grid-selection";
 import { useLongPress } from "@/hooks/use-long-press";
 import { compare, type SortState } from "@/lib/file-sort";
 import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { isViewable } from "@/lib/viewable";
 
 interface FileListNarrowProps {
   entries: Entry[];
   /** Names of the selected entries. */
   selected: ReadonlySet<string>;
   onSelectedChange: (next: Set<string>) => void;
-  /** Opens a folder, or downloads a file. */
+  /** Opens a folder or a viewable file, or downloads any other file. */
   onOpen: (entry: Entry) => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
   /** Owned by the page, shared with the wide table (data-model.md `SortState.key`, `SortState.dir`). */
   sort: SortState;
+  ref?: Ref<FileListHandle>;
 }
 
 /**
@@ -48,7 +50,7 @@ function estimateRow(): number {
  * then every row shows a checkbox and a tap toggles instead of opening. A long-press, or
  * "Select" in an item's menu, starts it.
  */
-export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, onAction, sort }: FileListNarrowProps) {
+export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, onAction, sort, ref }: FileListNarrowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // Only the row whose menu is open mounts a real menu, which keeps rows light while scrolling.
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -75,6 +77,21 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
     scrollToIndex: (i) => virtualizer.scrollToIndex(i),
   });
 
+  const gridRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusEntry(name) {
+        const index = rows.findIndex((e) => e.name === name);
+        if (index < 0) return;
+        setActive(index);
+        virtualizer.scrollToIndex(index);
+        gridRef.current?.focus();
+      },
+    }),
+    [rows, setActive, virtualizer],
+  );
+
   const selecting = selected.size > 0;
 
   function onTap(index: number) {
@@ -100,6 +117,7 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
 
   return (
     <div
+      ref={gridRef}
       role="grid"
       aria-label="Files"
       aria-multiselectable
@@ -126,6 +144,7 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
                   role="row"
                   aria-rowindex={item.index + 1}
                   aria-selected={isSelected}
+                  data-active={active === item.index || undefined}
                   className={cn(
                     "absolute left-0 top-0 flex w-full items-center gap-1 border-b border-border/50 pr-1 pl-3",
                     isSelected ? "bg-accent text-accent-foreground" : "active:bg-muted/60",
@@ -204,7 +223,8 @@ function ItemMenu({ entry, open, onOpenChange, onOpen, onSelect, onAction }: Ite
       <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel className="break-all text-foreground">{entry.name}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" ? "Open" : "Download"}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) ? "Open" : "Download"}</DropdownMenuItem>
+        {isViewable(entry) && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download</DropdownMenuItem>}
         {entry.kind === "folder" && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download as ZIP</DropdownMenuItem>}
         <DropdownMenuItem onSelect={onSelect}>Select</DropdownMenuItem>
         <DropdownMenuSeparator />

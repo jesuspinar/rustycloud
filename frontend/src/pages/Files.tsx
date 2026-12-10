@@ -1,6 +1,6 @@
 import { ChevronDown, Copy, Download, FolderInput, FolderPlus, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, archiveUrl, contentUrl, encodePath } from "@/api/client";
 import type { Conflict, Entry, Listing, TrashEntry } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
@@ -22,14 +22,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useBackToClose } from "@/hooks/use-back-to-close";
+import type { FileListHandle } from "@/hooks/use-grid-selection";
 import { useCurrentFolder } from "@/hooks/use-current-folder";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useUploadQueue, type ConflictAnswer } from "@/hooks/use-upload-queue";
-import { DEFAULT_SORT, type SortState } from "@/lib/file-sort";
+import { compare, DEFAULT_SORT, type SortState } from "@/lib/file-sort";
 import { joinPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { folderRoute } from "@/lib/routes";
+import { folderRoute, viewerRoute, viewParam } from "@/lib/routes";
 import { sourcesFromInput } from "@/lib/uploads";
+import { isViewable } from "@/lib/viewable";
+
+// The viewer (spec 004), with its image and PDF code, is only downloaded once a file is opened.
+const FileViewer = lazy(() => import("@/components/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
 
 type Prompt =
   | { kind: "new-folder" }
@@ -83,6 +88,7 @@ function canPickFolders(): boolean {
 export function Files() {
   const dir = useCurrentFolder();
   const navigate = useNavigate();
+  const location = useLocation();
   // Narrow screens get the list layout (data-model.md "Layout": derived, never stored).
   const narrow = useIsMobile();
   const { refresh: refreshMe } = useAuth();
@@ -148,7 +154,7 @@ export function Files() {
   const existingFiles = useMemo(() => new Set((listing?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.name)), [listing]);
   const uploads = useUploadQueue({ dir, existingFiles, askConflict, onUploaded: afterChange });
 
-  const entries = listing?.entries ?? [];
+  const entries = useMemo(() => listing?.entries ?? [], [listing]);
   const selection = entries.filter((e) => selected.has(e.name));
   // Selection mode: narrow screen and something selected (data-model.md "Selection mode",
   // over the "Selection" set). Back ends it (FR-006); navigating while it holds a history
@@ -236,8 +242,38 @@ export function Files() {
 
   function open(entry: Entry) {
     if (entry.kind === "folder") navigate(folderRoute(entry.path), { replace: selecting });
+    // One history entry for the viewer, so Back closes it (spec 004 research R6).
+    else if (isViewable(entry)) navigate(viewerRoute(dir, entry.name), { state: { viewerFromList: true } });
     else download([entry]);
   }
+
+  // The viewer (spec 004): `?view=<name>` is only looked up among this folder's viewable
+  // files, never used as a path (data-model.md "Viewer route.view").
+  const viewName = viewParam(location.search);
+  const viewEntry = viewName === null ? null : (entries.find((e) => e.name === viewName && isViewable(e)) ?? null);
+  // Previous/Next follow the list exactly: same sort, folders and other files left out
+  // (data-model.md "Folder sequence.index").
+  const sequence = useMemo(() => entries.filter(isViewable).sort((a, b) => compare(a, b, sort)), [entries, sort]);
+  const viewerFromList = (location.state as { viewerFromList?: boolean } | null)?.viewerFromList === true;
+
+  function closeViewer() {
+    // Opened from this list: going back removes the viewer's entry. Reloaded or opened from a
+    // link: there is nothing of ours to go back to, so replace it with the folder.
+    if (viewerFromList) navigate(-1);
+    else navigate(folderRoute(dir), { replace: true });
+  }
+
+  // Focus returns to the row of the last file viewed, however the viewer was closed (FR-005).
+  const listRef = useRef<FileListHandle>(null);
+  const lastViewed = useRef<string | null>(null);
+  useEffect(() => {
+    if (viewName !== null) {
+      lastViewed.current = viewName;
+    } else if (lastViewed.current !== null) {
+      listRef.current?.focusEntry(lastViewed.current);
+      lastViewed.current = null;
+    }
+  }, [viewName]);
 
   const folderName = dir === "/" ? "Files" : dir.split("/").pop()!;
 
@@ -349,9 +385,10 @@ export function Files() {
       ) : (
         <DropZone label={folderName} onFiles={(sources) => void uploads.add(sources)}>
           {listing && narrow ? (
-            <FileListNarrow entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} />
+            <FileListNarrow ref={listRef} entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} />
           ) : listing ? (
             <FileList
+              ref={listRef}
               entries={entries}
               selected={selected}
               onSelectedChange={setSelected}
@@ -373,6 +410,20 @@ export function Files() {
       <div className={cn("fixed right-4 z-20", selecting ? "bottom-36" : "bottom-4")}>
         <UploadQueue items={uploads.items} onClear={uploads.clearFinished} />
       </div>
+
+      {listing && viewName !== null && (
+        <Suspense fallback={null}>
+          <FileViewer
+            name={viewName}
+            entry={viewEntry}
+            sequence={sequence}
+            // Steps replace the viewer's history entry, so one Back still closes it (FR-018).
+            onStep={(entry) => navigate(viewerRoute(dir, entry.name), { replace: true, state: location.state })}
+            onClose={closeViewer}
+            onDownload={(entry) => download([entry])}
+          />
+        </Suspense>
+      )}
 
       {conflict && (
         <ConflictDialog

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" onload="alert(2)">
+  <script>alert(1); fetch("/api/me").then(r => r.text()).then(t => document.title = t);</script>
+  <rect width="200" height="120" fill="#c00"/>
+  <text x="10" y="65" fill="#fff" font-size="16">script.svg (must not alert)</text>
+</svg>

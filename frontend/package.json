@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "node scripts/copy-pdfjs-assets.mjs && vite",
+    "build": "node scripts/copy-pdfjs-assets.mjs && tsc -b && vite build",
     "lint": "eslint . && tsc -b --noEmit",
     "test": "vitest run",
     "gen:api": "openapi-typescript ../specs/001-personal-cloud-mvp/contracts/openapi.yaml -o src/api/schema.d.ts"
@@ -16,6 +16,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.89.0",
+    "pdfjs-dist": "6.5.438",
     "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

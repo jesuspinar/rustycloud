@@ -17,6 +17,8 @@
 frontend/node_modules/
 frontend/dist/*
 !frontend/dist/.gitkeep
+# PDF.js data files copied from node_modules by frontend/scripts/copy-pdfjs-assets.mjs
+frontend/public/assets/pdfjs-*/
 
 # Local runtime data and in-progress uploads
 /data/

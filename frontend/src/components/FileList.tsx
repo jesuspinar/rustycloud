@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, File, Folder } from "lucide-react";
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
 import type { Entry } from "@/api/types";
 import {
   ContextMenu,
@@ -9,10 +9,11 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { useGridSelection, type FileAction } from "@/hooks/use-grid-selection";
+import { useGridSelection, type FileAction, type FileListHandle } from "@/hooks/use-grid-selection";
 import { compare, DEFAULT_SORT, type SortKey, type SortState } from "@/lib/file-sort";
 import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { isViewable } from "@/lib/viewable";
 
 export type { SortKey } from "@/lib/file-sort";
 export type { FileAction } from "@/hooks/use-grid-selection";
@@ -22,12 +23,13 @@ interface FileListProps {
   /** Names of the selected entries. */
   selected: ReadonlySet<string>;
   onSelectedChange: (next: Set<string>) => void;
-  /** Opens a folder, or downloads a file. */
+  /** Opens a folder or a viewable file, or downloads any other file. */
   onOpen: (entry: Entry) => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
   /** Sort order, when the parent owns it (kept across layout switches, FR-004). */
   sort?: SortState;
   onSortChange?: (sort: SortState) => void;
+  ref?: Ref<FileListHandle>;
 }
 
 const ROW_HEIGHT = 40;
@@ -62,7 +64,7 @@ function SortHeader({
  * The file list: virtualized rows (SC-004), sortable name/size/modified columns (FR-009),
  * multi-select with mouse and keyboard, and a context menu per row.
  */
-export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange }: FileListProps) {
+export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange, ref }: FileListProps) {
   const [ownSort, setOwnSort] = useState<SortState>(DEFAULT_SORT);
   const sort = sortProp ?? ownSort;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,7 +86,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
     else setOwnSort(next);
   }
 
-  const { active, select, selectedEntries, onKeyDown } = useGridSelection({
+  const { active, setActive, select, selectedEntries, onKeyDown } = useGridSelection({
     rows,
     selected,
     onSelectedChange,
@@ -92,6 +94,21 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
     onAction,
     scrollToIndex: (i) => virtualizer.scrollToIndex(i),
   });
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusEntry(name) {
+        const index = rows.findIndex((e) => e.name === name);
+        if (index < 0) return;
+        setActive(index);
+        virtualizer.scrollToIndex(index);
+        gridRef.current?.focus();
+      },
+    }),
+    [rows, setActive, virtualizer],
+  );
 
   function onRowClick(e: MouseEvent, index: number) {
     select(index, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "only");
@@ -104,6 +121,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
 
   return (
     <div
+      ref={gridRef}
       role="grid"
       aria-label="Files"
       aria-multiselectable
@@ -133,6 +151,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                       role="row"
                       aria-rowindex={item.index + 2}
                       aria-selected={isSelected}
+                      data-active={active === item.index || undefined}
                       onClick={(e) => onRowClick(e, item.index)}
                       onDoubleClick={() => onOpen(entry)}
                       onContextMenu={() => {
@@ -161,7 +180,8 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                     </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
-                    <ContextMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" ? "Open" : "Download"}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) ? "Open" : "Download"}</ContextMenuItem>
+                    {isViewable(entry) && <ContextMenuItem onSelect={() => onAction("download", [entry])}>Download</ContextMenuItem>}
                     {entry.kind === "folder" && <ContextMenuItem onSelect={() => onAction("download", targetsFor(entry))}>Download as ZIP</ContextMenuItem>}
                     <ContextMenuSeparator />
                     <ContextMenuItem disabled={targetsFor(entry).length !== 1} onSelect={() => onAction("rename", [entry])}>

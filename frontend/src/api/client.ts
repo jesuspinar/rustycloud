@@ -17,16 +17,35 @@ export class ApiError extends Error {
 
 const BASE = "/api/v1";
 
+/**
+ * The session is gone: reload into the sign-in page, which brings the person back to this
+ * exact address afterwards (`?next=`, checked by `safeNext`), e.g. the same file in the viewer.
+ */
 let onUnauthorized: () => void = () => {
-  const here = window.location.pathname;
-  if (here !== "/login" && here !== "/setup") {
-    window.location.assign("/login");
-  }
+  const { pathname, search } = window.location;
+  if (pathname === "/login" || pathname === "/setup") return;
+  const here = pathname + search;
+  window.location.assign(here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
 };
 
 /** Replaces what happens when a request comes back 401 (tests use this). */
 export function setUnauthorizedHandler(handler: () => void) {
   onUnauthorized = handler;
+}
+
+/** For requests made outside `api` (viewer downloads, the PDF reader) that got a 401. */
+export function notifyUnauthorized() {
+  onUnauthorized();
+}
+
+/**
+ * `next` if it is an address in this app (`/files…`), else `null`: never another site
+ * (`//host`, `/\host`, `https:`), so `?next=` cannot be used as an open redirect.
+ */
+export function safeNext(next: string | null | undefined): string | null {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return null;
+  if (next.startsWith("/login") || next.startsWith("/setup")) return null;
+  return next;
 }
 
 /** Percent-encodes each segment of a `/`-separated path for a URL. */

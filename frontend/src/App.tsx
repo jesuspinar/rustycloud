@@ -14,13 +14,16 @@ function Loading() {
   return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
 }
 
-/** Pages that need a session: sends visitors to setup or sign-in instead. */
-function RequireAuth({ children }: { children: ReactNode }) {
+/**
+ * Pages that need a session: sends visitors to setup or sign-in instead. The full address,
+ * query included, is kept so signing in returns to it (e.g. `?view=` of the viewer, spec 004).
+ */
+export function RequireAuth({ children }: { children: ReactNode }) {
   const { status } = useAuth();
   const location = useLocation();
   if (status === "loading") return <Loading />;
   if (status === "setup") return <Navigate to="/setup" replace />;
-  if (status === "signed-out") return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (status === "signed-out") return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return children;
 }
 

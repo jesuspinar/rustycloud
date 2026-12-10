@@ -710,6 +710,68 @@ async fn downloads_are_never_rendered_as_pages() {
     assert_eq!(h["content-security-policy"], "sandbox");
 }
 
+/// The image and PDF viewer (spec 004) reads files through this endpoint and relies on these
+/// headers staying exactly as they are for every name, including `.svg` and `.pdf`: opened
+/// directly, a file downloads and never renders as a page (contract §1, FR-025).
+#[tokio::test]
+async fn viewer_relied_headers_hold_for_svg_and_pdf() {
+    let (server, alice) = TestServer::with_admin().await;
+    upload(
+        &server,
+        &alice,
+        "/x.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#,
+    )
+    .await;
+    upload(&server, &alice, "/x.pdf", "%PDF-1.4\n%%EOF\n").await;
+    for name in ["/x.svg", "/x.pdf"] {
+        let res = download(&server, &alice, name).await;
+        assert_eq!(res.status(), StatusCode::OK, "{name}");
+        let h = res.headers();
+        assert_eq!(h["content-type"], "application/octet-stream", "{name}");
+        assert!(
+            h["content-disposition"]
+                .to_str()
+                .unwrap()
+                .starts_with("attachment"),
+            "{name}"
+        );
+        assert_eq!(h["content-security-policy"], "sandbox", "{name}");
+        assert_eq!(h["x-content-type-options"], "nosniff", "{name}");
+        assert_eq!(h["accept-ranges"], "bytes", "{name}");
+        assert!(h.contains_key("content-length"), "{name}");
+        assert!(h.contains_key("etag"), "{name}");
+    }
+}
+
+/// The viewer's PDF reader loads 256 KiB byte ranges so the first page shows before the
+/// whole file arrives (FR-013, research R4).
+#[tokio::test]
+async fn pdf_range_requests_return_exact_slices() {
+    let (server, alice) = TestServer::with_admin().await;
+    let data = bytes(2 * 1024 * 1024, 3);
+    upload(&server, &alice, "/big.pdf", data.clone()).await;
+    let url = server.api("/content/big.pdf");
+    for (start, end) in [(0_usize, 262_143_usize), (1_048_576, 1_310_719)] {
+        let res = alice
+            .get(&url)
+            .header("range", format!("bytes={start}-{end}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            res.headers()["content-range"],
+            format!("bytes {start}-{end}/{}", data.len()).as_str()
+        );
+        assert_eq!(
+            res.headers()["content-length"],
+            (end - start + 1).to_string().as_str()
+        );
+        assert_eq!(&res.bytes().await.unwrap()[..], &data[start..=end]);
+    }
+}
+
 #[tokio::test]
 async fn files_created_on_disk_appear_in_listings() {
     let (server, alice) = TestServer::with_admin().await;

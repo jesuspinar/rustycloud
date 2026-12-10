@@ -1,6 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { notifyUnauthorized } from "@/api/client";
+import { RequireAuth } from "@/App";
+import { AuthProvider } from "@/auth/AuthContext";
 import { Login } from "@/pages/Login";
 import { Setup } from "@/pages/Setup";
 import { ME, mockFetch, renderAt } from "./helpers";
@@ -52,6 +56,83 @@ describe("Login", () => {
     });
     renderAt("/login", "/login", <Login />);
     expect(await screen.findByText("Setup page")).toBeInTheDocument();
+  });
+});
+
+// Spec 004 edge case: after signing in, the person is back on the same file in the viewer.
+describe("Returning to the viewer after signing in", () => {
+  function Where() {
+    const location = useLocation();
+    return <p data-testid="where">{location.pathname + location.search}</p>;
+  }
+
+  function signInFetch() {
+    let signedIn = false;
+    return mockFetch((url, init) => {
+      if (url.endsWith("/me")) return signedIn ? { status: 200, body: ME } : unauthenticated;
+      if (url.endsWith("/setup")) return { status: 200, body: { required: false } };
+      if (url.endsWith("/session") && init.method === "POST") {
+        signedIn = true;
+        return { status: 200, body: ME };
+      }
+    });
+  }
+
+  function renderApp(entry: string | { pathname: string; search?: string; state?: unknown }) {
+    return render(
+      <MemoryRouter initialEntries={[entry]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route
+              path="/files/*"
+              element={
+                <RequireAuth>
+                  <Where />
+                </RequireAuth>
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  async function signIn() {
+    await userEvent.type(await screen.findByLabelText("Username"), "alice");
+    await userEvent.type(screen.getByLabelText("Password"), "alice-password-1");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  }
+
+  it("keeps the query string when a signed-out visit is sent to sign in", async () => {
+    signInFetch();
+    renderApp("/files/Photos?view=a.jpg");
+    await signIn();
+    expect(await screen.findByTestId("where")).toHaveTextContent("/files/Photos?view=a.jpg");
+  });
+
+  it("follows a same-site ?next= address, as set when a session expires mid-page", async () => {
+    signInFetch();
+    renderApp(`/login?next=${encodeURIComponent("/files/Photos?view=a b.jpg")}`);
+    await signIn();
+    expect(await screen.findByTestId("where")).toHaveTextContent("/files/Photos?view=a b.jpg");
+  });
+
+  it.each(["//evil.example/x", "https://evil.example/", "/\\evil.example", "javascript:alert(1)", "files"])(
+    "ignores the unsafe ?next=%s and goes to the files page",
+    async (next) => {
+      signInFetch();
+      renderApp(`/login?next=${encodeURIComponent(next)}`);
+      await signIn();
+      expect(await screen.findByTestId("where")).toHaveTextContent(/^\/files$/);
+    },
+  );
+
+  it("a 401 sends the browser to sign in with the current address as ?next=", () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, pathname: "/files/Photos", search: "?view=a.jpg", assign });
+    notifyUnauthorized();
+    expect(assign).toHaveBeenCalledWith(`/login?next=${encodeURIComponent("/files/Photos?view=a.jpg")}`);
   });
 });
 

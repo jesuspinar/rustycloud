@@ -6,6 +6,11 @@ program with the web interface and database built in, and keeps your files as pl
 - **Files in the browser**: upload files and whole folders (drag and drop), rename, move,
   copy, download (also as ZIP), and a trash that keeps deleted items for 30 days. The interface
   follows your device's light or dark mode, or keeps one fixed under **Settings → Appearance**.
+- **Photos and PDFs open in the browser**: JPEG, PNG, GIF, WebP, AVIF, BMP and SVG images and
+  PDF documents open in a built-in viewer instead of downloading. Step through a folder with
+  the arrow keys or a swipe, zoom in, jump to a PDF page, or download from there. The PDF
+  reader is part of rustycloud and works the same on every device. Other files, including
+  iPhone HEIC photos, download as before.
 - **Files in the apps you already use**: file managers (GNOME Files, Dolphin, Finder, Windows
   Explorer), phone apps and sync tools such as rclone connect over **WebDAV**, each device
   with its own revocable app password.
@@ -102,8 +107,11 @@ To test from a phone or another computer, listen on your LAN address instead, fo
 Open `http://<your-ip>:8080` in the phone's browser. Below 768 pixels wide, the web UI switches
 to a phone layout:
 
-- Files and the trash show as a list. Tap a folder to open it and a file to download it. Each
-  item's **⋮** button has the other actions.
+- Files and the trash show as a list. Tap a folder to open it, a photo or PDF to view it, and
+  any other file to download it. Each item's **⋮** button has the other actions, including
+  **Download** for photos and PDFs.
+- In the viewer, swipe left or right for the next or previous photo, pinch or double-tap to
+  zoom, and use the back gesture to return to the list.
 - Long-press an item to select several. Tap more items to add them, then use the bar at the
   bottom. The back gesture, or **×**, ends the selection.
 - The side menu closes by itself after you choose a page.

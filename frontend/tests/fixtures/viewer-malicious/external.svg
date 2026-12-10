@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="120">
+  <rect width="200" height="120" fill="#06c"/>
+  <image href="https://example.org/x.png" xlink:href="https://example.org/x.png" width="50" height="50"/>
+  <text x="10" y="100" fill="#fff" font-size="14">external.svg (no request)</text>
+</svg>

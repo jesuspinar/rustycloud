@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
-import { ApiError, api } from "@/api/client";
+import { ApiError, api, safeNext } from "@/api/client";
 import type { Me } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { AuthCard, FormError } from "@/components/AuthCard";
@@ -32,8 +32,12 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Where to go once signed in: back to a guarded page (`state.from`) or to the address an
+  // expired session left (`?next=`), e.g. the same file in the viewer (spec 004).
+  const destination =
+    safeNext((location.state as { from?: string } | null)?.from) ?? safeNext(new URLSearchParams(location.search).get("next")) ?? "/files";
 
-  if (status === "signed-in") return <Navigate to="/files" replace />;
+  if (status === "signed-in") return <Navigate to={destination} replace />;
   if (status === "setup") return <Navigate to="/setup" replace />;
 
   async function submit(e: FormEvent) {
@@ -43,8 +47,7 @@ export function Login() {
     try {
       const me = await api.post<Me>("/session", { username: username.trim(), password }, { allowUnauthorized: true });
       setMe(me);
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== "/login" ? from : "/files", { replace: true });
+      navigate(destination, { replace: true });
     } catch (err) {
       setError(loginErrorMessage(err));
       setPassword("");

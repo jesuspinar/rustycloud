@@ -4,18 +4,117 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { vi } from "vitest";
 import { AuthProvider } from "@/auth/AuthContext";
 
-type Handler = (url: string, init: RequestInit) => { status: number; body?: unknown } | undefined;
+type JsonReply = { status: number; body?: unknown };
+/** A binary reply, streamed in 64 KiB chunks so download progress can be observed. */
+type BytesReply = { status: number; bytes: Uint8Array; headers?: Record<string, string> };
+type Reply = JsonReply | BytesReply;
+type Handler = (url: string, init: RequestInit) => Reply | Promise<Reply> | undefined;
 
-/** Replaces `fetch` with a router of canned JSON responses. Returns the mock to inspect calls. */
+function abortError() {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function bytesResponse(r: BytesReply): Response {
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < r.bytes.length; i += 65536) chunks.push(r.bytes.subarray(i, i + 65536));
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(c);
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    status: r.status,
+    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(r.bytes.length), ...r.headers },
+  });
+}
+
+/**
+ * Replaces `fetch` with a router of canned responses: JSON (`{ status, body }`) or bytes
+ * (`{ status, bytes, headers }`). A handler may return a promise to hold a request in flight;
+ * an aborted `signal` rejects it with an `AbortError`. Returns the mock to inspect calls.
+ */
 export function mockFetch(handler: Handler) {
   const fn = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = typeof input === "string" ? input : input.toString();
-    const r = handler(url, { method: "GET", ...init }) ?? { status: 404, body: { code: "not_found", message: "Not found." } };
+    const signal = init.signal;
+    if (signal?.aborted) throw abortError();
+    const pending = Promise.resolve(handler(url, { method: "GET", ...init }));
+    const reply = signal
+      ? await new Promise<Reply | undefined>((resolve, reject) => {
+          signal.addEventListener("abort", () => reject(abortError()), { once: true });
+          pending.then(resolve, reject);
+        })
+      : await pending;
+    const r = reply ?? { status: 404, body: { code: "not_found", message: "Not found." } };
+    if ("bytes" in r) return bytesResponse(r);
     const text = r.body === undefined ? "" : JSON.stringify(r.body);
     return new Response(r.status === 204 ? null : text, { status: r.status, headers: { "Content-Type": "application/json" } });
   });
   vi.stubGlobal("fetch", fn);
   return fn;
+}
+
+/** A `/tree` folder listing for `dir`, from `{ name, kind?, size? }` shorthands. */
+export function listing(dir: string, items: { name: string; kind?: "file" | "folder"; size?: number }[]) {
+  const join = (name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+  const folderName = dir === "/" ? "" : dir.split("/").pop()!;
+  return {
+    folder: { name: folderName, path: dir, kind: "folder", modified: "2026-01-01T00:00:00Z", etag: "dir" },
+    entries: items.map(({ name, kind = "file", size = 1000 }) => ({
+      name,
+      path: join(name),
+      kind,
+      size: kind === "file" ? size : undefined,
+      modified: "2026-01-01T00:00:00Z",
+      etag: `e-${name}`,
+    })),
+  };
+}
+
+/**
+ * Records object URLs, since jsdom has no `URL.createObjectURL`. Installed for every test by
+ * `setup.ts`; `blobUrls` answers which URLs exist, their blob types, and which were revoked.
+ */
+export const blobUrls = {
+  created: new Map<string, Blob>(),
+  revoked: new Set<string>(),
+  /** URLs created and not yet revoked. */
+  live(): string[] {
+    return [...this.created.keys()].filter((u) => !this.revoked.has(u));
+  },
+  typeOf(url: string): string | undefined {
+    return this.created.get(url)?.type;
+  },
+  reset() {
+    this.created.clear();
+    this.revoked.clear();
+  },
+};
+
+let nextBlob = 0;
+export function installBlobUrls() {
+  blobUrls.reset();
+  URL.createObjectURL = (obj: Blob | MediaSource) => {
+    const url = `blob:http://localhost/${++nextBlob}`;
+    blobUrls.created.set(url, obj as Blob);
+    return url;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    blobUrls.revoked.add(url);
+  };
+}
+
+/** Pretends an `<img>` decoded an image of `width` × `height` and fires `load`. */
+export function fireImageLoad(img: HTMLImageElement, width: number, height: number) {
+  Object.defineProperty(img, "naturalWidth", { configurable: true, value: width });
+  Object.defineProperty(img, "naturalHeight", { configurable: true, value: height });
+  img.dispatchEvent(new Event("load"));
+}
+
+/** Pretends an `<img>` could not decode its source. */
+export function fireImageError(img: HTMLImageElement) {
+  img.dispatchEvent(new Event("error"));
 }
 
 /** Renders `ui` at `path` inside the auth provider, with stand-in pages for redirect targets. */

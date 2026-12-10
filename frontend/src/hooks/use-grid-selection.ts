@@ -92,3 +92,9 @@ export function useGridSelection({ rows, selected, onSelectedChange, onOpen, onA
 
   return { active, setActive, select, selectedEntries, onKeyDown };
 }
+
+/** What a file list lets its page do directly: put keyboard focus back on a row (spec 004 FR-005). */
+export interface FileListHandle {
+  /** Makes the row named `name` the active row, scrolls it into view and focuses the list. */
+  focusEntry: (name: string) => void;
+}

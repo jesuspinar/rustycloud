@@ -110,3 +110,31 @@ describe("token contrast (FR-009, contract C7)", () => {
     expect(r, `${theme} ${fg} on ${bg}: ${r.toFixed(2)}:1, needs ${min}:1`).toBeGreaterThanOrEqual(min);
   });
 });
+
+// Spec 004 FR-009 / FR-031: the viewer's toolbar uses the tokens checked above; its stage uses
+// fixed colors that are the same in both appearances, so photos keep their real colors.
+describe("image viewer stage (spec 004)", () => {
+  const hex = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as RGB;
+  const viewerCss = css.slice(css.indexOf(".viewer-checkerboard {"));
+  const stage = viewerCss.match(/\.viewer-checkerboard \{\s*background-color: (#[0-9a-f]{6});/)![1];
+  const squares = [...viewerCss.matchAll(/#[0-9a-f]{6}/g)].map((m) => m[0]).slice(1, 3);
+
+  it("uses fixed colors that the dark appearance does not change", () => {
+    expect(viewerCss).not.toMatch(/var\(--/);
+    expect(css).not.toMatch(/\.dark[^{]*viewer-checkerboard/);
+    expect(squares).toHaveLength(2);
+  });
+
+  it("keeps black and white content visible on both checkerboard squares", () => {
+    for (const square of squares) {
+      expect(ratio(hex(square), [0, 0, 0]), `black on ${square}`).toBeGreaterThanOrEqual(3);
+      expect(ratio(hex(square), [1, 1, 1]), `white on ${square}`).toBeGreaterThanOrEqual(1.5);
+    }
+  });
+
+  it("the loading text on the stage is readable", () => {
+    // Tailwind's neutral-300, used by ViewerLoading over the stage color.
+    const neutral300 = over(oklch("oklch(0.87 0 0)"), [0, 0, 0]);
+    expect(ratio(neutral300, hex(stage))).toBeGreaterThanOrEqual(4.5);
+  });
+});
