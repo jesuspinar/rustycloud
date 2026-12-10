@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, File, Folder } from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useMemo, useRef, useState, type MouseEvent } from "react";
 import type { Entry } from "@/api/types";
 import {
   ContextMenu,
@@ -9,11 +9,13 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { useGridSelection, type FileAction } from "@/hooks/use-grid-selection";
+import { compare, DEFAULT_SORT, type SortKey, type SortState } from "@/lib/file-sort";
 import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type SortKey = "name" | "size" | "modified";
-export type FileAction = "open" | "download" | "rename" | "move" | "copy" | "delete";
+export type { SortKey } from "@/lib/file-sort";
+export type { FileAction } from "@/hooks/use-grid-selection";
 
 interface FileListProps {
   entries: Entry[];
@@ -23,21 +25,13 @@ interface FileListProps {
   /** Opens a folder, or downloads a file. */
   onOpen: (entry: Entry) => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
+  /** Sort order, when the parent owns it (kept across layout switches, FR-004). */
+  sort?: SortState;
+  onSortChange?: (sort: SortState) => void;
 }
 
 const ROW_HEIGHT = 40;
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_6rem_11rem] items-center gap-3 px-3";
-
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-/** Folders first, then by the chosen column; ties are broken by name. */
-function compare(a: Entry, b: Entry, key: SortKey, dir: 1 | -1): number {
-  if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
-  const byName = collator.compare(a.name, b.name);
-  const primary =
-    key === "size" ? (a.size ?? 0) - (b.size ?? 0) : key === "modified" ? Date.parse(a.modified) - Date.parse(b.modified) : byName;
-  return primary !== 0 ? primary * dir : byName;
-}
 
 function SortHeader({
   label,
@@ -48,7 +42,7 @@ function SortHeader({
 }: {
   label: string;
   column: SortKey;
-  sort: { key: SortKey; dir: 1 | -1 };
+  sort: SortState;
   onSort: (key: SortKey) => void;
   className?: string;
 }) {
@@ -68,13 +62,12 @@ function SortHeader({
  * The file list: virtualized rows (SC-004), sortable name/size/modified columns (FR-009),
  * multi-select with mouse and keyboard, and a context menu per row.
  */
-export function FileList({ entries, selected, onSelectedChange, onOpen, onAction }: FileListProps) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
-  const [active, setActive] = useState<number | null>(null);
-  const [anchor, setAnchor] = useState<number | null>(null);
+export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange }: FileListProps) {
+  const [ownSort, setOwnSort] = useState<SortState>(DEFAULT_SORT);
+  const sort = sortProp ?? ownSort;
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const rows = useMemo(() => [...entries].sort((a, b) => compare(a, b, sort.key, sort.dir)), [entries, sort]);
+  const rows = useMemo(() => [...entries].sort((a, b) => compare(a, b, sort)), [entries, sort]);
 
   // TanStack Virtual returns functions the React Compiler cannot memoize; it skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -86,78 +79,22 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
   });
 
   function onSort(key: SortKey) {
-    setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
+    const next: SortState = sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: 1 };
+    if (onSortChange) onSortChange(next);
+    else setOwnSort(next);
   }
 
-  const selectedEntries = () => rows.filter((e) => selected.has(e.name));
-
-  function select(index: number, mode: "only" | "toggle" | "range") {
-    const name = rows[index].name;
-    if (mode === "toggle") {
-      const next = new Set(selected);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      onSelectedChange(next);
-      setAnchor(index);
-    } else if (mode === "range" && anchor !== null) {
-      const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
-      onSelectedChange(new Set(rows.slice(from, to + 1).map((e) => e.name)));
-    } else {
-      onSelectedChange(new Set([name]));
-      setAnchor(index);
-    }
-    setActive(index);
-  }
+  const { active, select, selectedEntries, onKeyDown } = useGridSelection({
+    rows,
+    selected,
+    onSelectedChange,
+    onOpen,
+    onAction,
+    scrollToIndex: (i) => virtualizer.scrollToIndex(i),
+  });
 
   function onRowClick(e: MouseEvent, index: number) {
     select(index, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "only");
-  }
-
-  function moveTo(index: number, extend: boolean) {
-    const i = Math.max(0, Math.min(rows.length - 1, index));
-    select(i, extend ? "range" : "only");
-    virtualizer.scrollToIndex(i);
-  }
-
-  function onKeyDown(e: KeyboardEvent) {
-    if (rows.length === 0) return;
-    const current = active ?? -1;
-    switch (e.key) {
-      case "ArrowDown":
-        moveTo(current + 1, e.shiftKey);
-        break;
-      case "ArrowUp":
-        moveTo(current < 0 ? 0 : current - 1, e.shiftKey);
-        break;
-      case "Home":
-        moveTo(0, e.shiftKey);
-        break;
-      case "End":
-        moveTo(rows.length - 1, e.shiftKey);
-        break;
-      case "Enter":
-        if (active !== null) onOpen(rows[active]);
-        break;
-      case " ":
-        if (active !== null) select(active, "toggle");
-        break;
-      case "Delete":
-        if (selected.size > 0) onAction("delete", selectedEntries());
-        break;
-      case "F2":
-        if (selected.size === 1) onAction("rename", selectedEntries());
-        break;
-      case "a":
-        if (!(e.ctrlKey || e.metaKey)) return;
-        onSelectedChange(new Set(rows.map((r) => r.name)));
-        break;
-      case "Escape":
-        onSelectedChange(new Set());
-        break;
-      default:
-        return;
-    }
-    e.preventDefault();
   }
 
   /** The entries a context-menu action applies to: the selection if the row is in it. */

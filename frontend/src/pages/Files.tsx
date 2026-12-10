@@ -8,7 +8,10 @@ import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { ConflictDialog, type ConflictChoice } from "@/components/ConflictDialog";
 import { DropZone } from "@/components/DropZone";
 import { FileList, type FileAction } from "@/components/FileList";
+import { FileListNarrow } from "@/components/FileListNarrow";
 import { PromptDialog } from "@/components/PromptDialog";
+import { SelectionBar } from "@/components/SelectionBar";
+import { SortMenu } from "@/components/SortMenu";
 import { UploadQueue } from "@/components/UploadQueue";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,9 +21,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useBackToClose } from "@/hooks/use-back-to-close";
 import { useCurrentFolder } from "@/hooks/use-current-folder";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useUploadQueue, type ConflictAnswer } from "@/hooks/use-upload-queue";
+import { DEFAULT_SORT, type SortState } from "@/lib/file-sort";
 import { joinPath } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { folderRoute } from "@/lib/routes";
 import { sourcesFromInput } from "@/lib/uploads";
 
@@ -64,16 +71,28 @@ function startDownload(url: string) {
   a.remove();
 }
 
+/**
+ * Whether this browser can pick a whole folder for upload. Phone browsers either lack
+ * `webkitdirectory` or open a plain file picker for it (research R9).
+ */
+function canPickFolders(): boolean {
+  return "webkitdirectory" in HTMLInputElement.prototype && !window.matchMedia("(pointer: coarse)").matches;
+}
+
 /** The file browser: one folder, its toolbar, uploads, and file operations (Story 1). */
 export function Files() {
   const dir = useCurrentFolder();
   const navigate = useNavigate();
+  // Narrow screens get the list layout (data-model.md "Layout": derived, never stored).
+  const narrow = useIsMobile();
   const { refresh: refreshMe } = useAuth();
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Kept across folder and layout changes (data-model.md "Sort").
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [conflict, setConflict] = useState<PendingConflict | null>(null);
   const [version, setVersion] = useState(0);
@@ -131,6 +150,12 @@ export function Files() {
 
   const entries = listing?.entries ?? [];
   const selection = entries.filter((e) => selected.has(e.name));
+  // Selection mode: narrow screen and something selected (data-model.md "Selection mode",
+  // over the "Selection" set). Back ends it (FR-006); navigating while it holds a history
+  // entry replaces that entry instead of stacking on it.
+  const selecting = narrow && selection.length > 0;
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+  useBackToClose(selecting, clearSelection);
 
   function download(items: Entry[]) {
     if (items.length === 1 && items[0].kind === "file") startDownload(contentUrl(items[0].path));
@@ -193,6 +218,8 @@ export function Files() {
         break;
       case "download":
         download(items);
+        // Every action ends selection mode on a phone (FR-006); the desktop keeps its selection.
+        if (narrow) setSelected(new Set());
         break;
       case "rename":
         if (items.length === 1) setPrompt({ kind: "rename", entry: items[0] });
@@ -208,7 +235,7 @@ export function Files() {
   }
 
   function open(entry: Entry) {
-    if (entry.kind === "folder") navigate(folderRoute(entry.path));
+    if (entry.kind === "folder") navigate(folderRoute(entry.path), { replace: selecting });
     else download([entry]);
   }
 
@@ -216,10 +243,10 @@ export function Files() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Breadcrumbs path={dir} />
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selection.length > 0 && (
+      <div className={narrow ? "flex flex-col gap-2" : "flex flex-wrap items-center justify-between gap-2"}>
+        <Breadcrumbs path={dir} replace={selecting} />
+        <div className={narrow ? "flex flex-wrap items-center justify-end gap-1.5" : "flex flex-wrap items-center gap-1.5"}>
+          {!narrow && selection.length > 0 && (
             <>
               <span className="mr-1 text-xs text-muted-foreground">{selection.length} selected</span>
               <Button variant="ghost" size="sm" onClick={() => download(selection)}>
@@ -239,23 +266,36 @@ export function Files() {
               </Button>
             </>
           )}
-          <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
-            <FolderPlus aria-hidden /> New folder
-          </Button>
+          {narrow && <SortMenu sort={sort} onChange={setSort} className="mr-auto size-11" />}
+          {narrow ? (
+            <Button variant="outline" size="icon" className="size-11" aria-label="New folder" onClick={() => setPrompt({ kind: "new-folder" })}>
+              <FolderPlus aria-hidden />
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
+              <FolderPlus aria-hidden /> New folder
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm">
-                <Upload aria-hidden /> Upload <ChevronDown aria-hidden />
-              </Button>
+              {narrow ? (
+                <Button size="icon" className="size-11" aria-label="Upload">
+                  <Upload aria-hidden />
+                </Button>
+              ) : (
+                <Button size="sm">
+                  <Upload aria-hidden /> Upload <ChevronDown aria-hidden />
+                </Button>
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Files…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => folderInput.current?.click()}>Folder…</DropdownMenuItem>
+              {canPickFolders() && <DropdownMenuItem onSelect={() => folderInput.current?.click()}>Folder…</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="More actions">
+              <Button variant="ghost" size="icon-sm" className={narrow ? "size-11" : undefined} aria-label="More actions">
                 <MoreHorizontal aria-hidden />
               </Button>
             </DropdownMenuTrigger>
@@ -308,15 +348,29 @@ export function Files() {
         </div>
       ) : (
         <DropZone label={folderName} onFiles={(sources) => void uploads.add(sources)}>
-          {listing ? (
-            <FileList entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} />
+          {listing && narrow ? (
+            <FileListNarrow entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} />
+          ) : listing ? (
+            <FileList
+              entries={entries}
+              selected={selected}
+              onSelectedChange={setSelected}
+              onOpen={open}
+              onAction={onAction}
+              sort={sort}
+              onSortChange={setSort}
+            />
           ) : (
             <p className="p-8 text-sm text-muted-foreground">Loading…</p>
           )}
         </DropZone>
       )}
 
-      <div className="fixed right-4 bottom-4 z-20">
+      {/* Keeps the last rows reachable above the selection bar. */}
+      {selecting && <div className="h-32 shrink-0" aria-hidden />}
+      {selecting && <SelectionBar selection={selection} onAction={onAction} onClear={clearSelection} />}
+
+      <div className={cn("fixed right-4 z-20", selecting ? "bottom-36" : "bottom-4")}>
         <UploadQueue items={uploads.items} onClear={uploads.clearFinished} />
       </div>
 
@@ -362,7 +416,8 @@ export function Files() {
             if (name === prompt.entry.name) return null;
             try {
               await api.post("/move", { from: prompt.entry.path, to: joinPath(dir, name), conflict: "fail" });
-              setSelected(new Set([name]));
+              // The desktop keeps the renamed item selected; a phone leaves selection mode (FR-006).
+              setSelected(narrow ? new Set() : new Set([name]));
               afterChange();
               return null;
             } catch (err) {

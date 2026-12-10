@@ -35,3 +35,38 @@ export function renderAt(path: string, routePath: string, ui: ReactElement) {
 }
 
 export const ME = { id: 1, username: "alice", role: "admin", quota_bytes: null, used_bytes: 0 };
+
+type Viewport = "narrow" | "wide";
+const listeners = new Set<() => void>();
+let current: Viewport = "wide";
+
+function matches(query: string): boolean {
+  if (query.includes("max-width")) return current === "narrow";
+  if (query.includes("pointer: coarse")) return current === "narrow";
+  return false;
+}
+
+/**
+ * Pretends the window is a phone (390 px, coarse pointer) or a desktop (1280 px, fine pointer).
+ * Stubs `matchMedia` and `innerWidth`, which `useIsMobile()` reads (research R1, R10).
+ */
+export function setViewport(kind: Viewport) {
+  current = kind;
+  listeners.clear();
+  vi.stubGlobal("innerWidth", kind === "narrow" ? 390 : 1280);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return matches(query);
+    },
+    media: query,
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  }));
+}
+
+/** Switches the stubbed viewport and notifies every `matchMedia` listener (rotation or resize). */
+export function fireViewportChange(kind: Viewport) {
+  current = kind;
+  vi.stubGlobal("innerWidth", kind === "narrow" ? 390 : 1280);
+  for (const fn of [...listeners]) fn();
+}

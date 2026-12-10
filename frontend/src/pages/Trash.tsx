@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { formatBytes, formatDate, parentPath } from "@/lib/format";
 import { folderRoute } from "@/lib/routes";
 
@@ -27,6 +28,7 @@ function message(err: unknown): string {
 /** Deleted items, kept for 30 days: restore, delete permanently, or empty the trash (FR-007). */
 export function Trash() {
   const { refresh: refreshMe } = useAuth();
+  const narrow = useIsMobile();
   const [entries, setEntries] = useState<TrashEntry[] | null>(null);
   const [status, setStatus] = useState<{ text: string; restored?: Entry } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -112,8 +114,34 @@ export function Trash() {
         <p className="p-8 text-sm text-muted-foreground">Loading…</p>
       ) : entries.length === 0 ? (
         <p className="rounded-md border p-8 text-center text-sm text-muted-foreground">The trash is empty.</p>
+      ) : narrow ? (
+        <ul aria-label="Trash" className="min-h-0 overflow-auto rounded-md border">
+          {entries.map((e) => {
+            const Icon = e.kind === "folder" ? Folder : File;
+            return (
+              <li key={e.id} className="flex items-center gap-3 border-b border-border/50 py-2 pr-1 pl-3 last:border-0">
+                <Icon className="size-6 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="text-base break-all" title={e.name}>
+                    {e.name}
+                  </div>
+                  <div className="truncate text-sm text-muted-foreground" title={e.original_path}>
+                    {parentPath(e.original_path)}
+                  </div>
+                  <div className="text-sm text-muted-foreground">Deleted permanently {formatDate(e.expires_at)}</div>
+                </div>
+                <Button variant="ghost" size="icon" className="size-11" onClick={() => void restore(e)} aria-label={`Restore ${e.name}`}>
+                  <RotateCcw aria-hidden />
+                </Button>
+                <Button variant="ghost" size="icon" className="size-11" onClick={() => setConfirm({ kind: "delete", entry: e })} aria-label={`Delete ${e.name} permanently`}>
+                  <Trash2 aria-hidden />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto rounded-md border">
+        <div className="min-h-0 overflow-auto rounded-md border">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
               <tr className="border-b">

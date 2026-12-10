@@ -96,6 +96,19 @@ For rclone, create a `webdav` remote with `url = http://127.0.0.1:8080/dav/` and
 To test from a phone or another computer, listen on your LAN address instead, for example
 `RUSTYCLOUD_LISTEN=0.0.0.0:8080`, and use `http://<your-ip>:8080/dav/`.
 
+### Use it on a phone
+
+Open `http://<your-ip>:8080` in the phone's browser. Below 768 pixels wide, the web UI switches
+to a phone layout:
+
+- Files and the trash show as a list. Tap a folder to open it and a file to download it. Each
+  item's **⋮** button has the other actions.
+- Long-press an item to select several. Tap more items to add them, then use the bar at the
+  bottom. The back gesture, or **×**, ends the selection.
+- The side menu closes by itself after you choose a page.
+- Text follows the browser's text-size setting. On iPhone, use Safari's **aA** menu: the
+  system-wide text size does not apply to web pages.
+
 ## Configuration
 
 Settings come from built-in defaults, then a TOML file, then environment variables, each

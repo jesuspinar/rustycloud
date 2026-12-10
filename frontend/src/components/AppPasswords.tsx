@@ -176,32 +176,34 @@ export function AppPasswords() {
       ) : items.length === 0 ? (
         <p className="rounded-md border p-6 text-center text-sm text-muted-foreground">No app passwords yet.</p>
       ) : (
-        <table className="w-full rounded-md border text-sm">
-          <thead className="text-left text-xs text-muted-foreground">
-            <tr className="border-b">
-              <th className="px-3 py-2 font-medium">Device</th>
-              <th className="px-3 py-2 font-medium">Created</th>
-              <th className="px-3 py-2 font-medium">Last used</th>
-              <th className="px-3 py-2">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id} className="border-b border-border/50 last:border-0">
-                <td className="px-3 py-2">{item.name}</td>
-                <td className="px-3 py-2 text-muted-foreground">{formatDate(item.created_at)}</td>
-                <td className="px-3 py-2 text-muted-foreground">{item.last_used_at ? formatDate(item.last_used_at) : "Never used"}</td>
-                <td className="px-3 py-2 text-right">
-                  <Button variant="ghost" size="sm" aria-label={`Revoke ${item.name}`} onClick={() => setRevoking(item)}>
-                    Revoke
-                  </Button>
-                </td>
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-muted-foreground">
+              <tr className="border-b">
+                <th className="px-3 py-2 font-medium">Device</th>
+                <th className="px-3 py-2 font-medium">Created</th>
+                <th className="px-3 py-2 font-medium">Last used</th>
+                <th className="px-3 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.id} className="border-b border-border/50 last:border-0">
+                  <td className="px-3 py-2">{item.name}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{formatDate(item.created_at)}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{item.last_used_at ? formatDate(item.last_used_at) : "Never used"}</td>
+                  <td className="px-3 py-2 text-right">
+                    <Button variant="ghost" size="sm" aria-label={`Revoke ${item.name}`} onClick={() => setRevoking(item)}>
+                      Revoke
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={reload} />}
