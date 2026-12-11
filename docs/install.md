@@ -1,5 +1,8 @@
 # Installing rustycloud on a Linux server
 
+> Using Docker? [docker.md](docker.md) is the shorter path: one command, or a compose file with
+> HTTPS built in.
+
 This guide takes a Linux machine with systemd (a VPS, a home server, a Raspberry Pi) to a
 running rustycloud behind HTTPS. It takes about 15 minutes. You need `sudo` and basic
 command-line skills.
@@ -86,7 +89,7 @@ runs (`DynamicUser`), with write access to `/var/lib/rustycloud` only (`StateDir
 shows:
 
 ```text
-WARN First-run setup: open https://cloud.example.com/setup and enter the token from /var/lib/rustycloud/setup-token
+WARN First-run setup: open https://cloud.example.com/setup and enter the token from /var/lib/rustycloud/setup-token (or print it with: rustycloud setup-token)
 ```
 
 `journalctl -u rustycloud -f` follows the log.

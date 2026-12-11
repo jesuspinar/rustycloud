@@ -1,19 +1,25 @@
-//! The `export` and `admin reset-password` commands (contracts/cli-and-config.md).
+//! The operator commands: `export` and `admin reset-password` (contracts/cli-and-config.md),
+//! `healthcheck` and `setup-token` (specs/005-docker-deployment/contracts/cli-additions.md).
 //!
-//! Both open the database next to a possibly running server; SQLite WAL lets them read and
-//! write while it serves requests.
+//! `export` and `admin` open the database next to a possibly running server; SQLite WAL lets
+//! them read and write while it serves requests. None of the commands takes the data-directory
+//! lock: only `serve` does.
 
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, IsTerminal, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use rustycloud_core::auth::password::{PasswordHasher, validate_password};
+use rustycloud_core::auth::setup::SETUP_TOKEN_FILE;
 use rustycloud_core::config::Config;
 use rustycloud_core::{db, export as core_export, users};
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 /// Opens the existing database. Unlike `serve`, a missing database is an error here: creating
 /// an empty one would only hide a wrong `data_dir`.
@@ -153,4 +159,79 @@ fn stty(arg: &str) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// `rustycloud healthcheck`: asks the server on this machine for `GET /healthz`
+/// (specs/005-docker-deployment/contracts/cli-additions.md). The container image's health
+/// check, since the image has no shell or HTTP client.
+pub async fn healthcheck(config: &Config) -> Result<(), String> {
+    let target = loopback_for(config.listen);
+    match tokio::time::timeout(HEALTHCHECK_TIMEOUT, health_status(target)).await {
+        Ok(Ok(200)) => Ok(()),
+        Ok(Ok(status)) => Err(format!("unhealthy: status {status}")),
+        Ok(Err(e)) if e.kind() == io::ErrorKind::ConnectionRefused => {
+            Err("unhealthy: connection refused".into())
+        }
+        Ok(Err(e)) => Err(format!("unhealthy: {e}")),
+        Err(_) => Err("unhealthy: timed out".into()),
+    }
+}
+
+const HEALTHCHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The address to reach a server listening on `listen` from this machine: an unspecified IP
+/// (`0.0.0.0`, `::`) becomes loopback of the same family.
+fn loopback_for(listen: SocketAddr) -> SocketAddr {
+    let ip = match listen.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    SocketAddr::new(ip, listen.port())
+}
+
+/// Sends `GET /healthz` and returns the response's status code.
+async fn health_status(target: SocketAddr) -> io::Result<u16> {
+    let mut stream = TcpStream::connect(target).await?;
+    let request = format!("GET /healthz HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    // Only the status line is needed: "HTTP/1.1 200 OK".
+    let mut head = Vec::with_capacity(64);
+    let mut buf = [0u8; 256];
+    while !head.windows(2).any(|w| w == b"\r\n") && head.len() < 1024 {
+        let n = stream.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        head.extend_from_slice(&buf[..n]);
+    }
+    let line = String::from_utf8_lossy(&head);
+    let mut parts = line.split_whitespace();
+    match (parts.next(), parts.next().and_then(|s| s.parse().ok())) {
+        (Some(version), Some(status)) if version.starts_with("HTTP/1.") => Ok(status),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an HTTP response",
+        )),
+    }
+}
+
+/// `rustycloud setup-token`: prints the first-run setup token to stdout. Never creates one:
+/// only `serve` does that, and the token is never logged (Principle IV).
+pub fn setup_token(config: &Config) -> Result<(), String> {
+    let path = config.data_dir.join(SETUP_TOKEN_FILE);
+    let token = match std::fs::read_to_string(&path) {
+        Ok(token) => token,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(format!(
+                "first-run setup is already complete (no setup token in {})",
+                config.data_dir.display()
+            ));
+        }
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut out = io::stdout().lock();
+    writeln!(out, "{}", token.trim_end())
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("cannot write to stdout: {e}"))
 }

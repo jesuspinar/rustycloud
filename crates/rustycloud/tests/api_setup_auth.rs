@@ -114,6 +114,11 @@ async fn setup_token_file_is_private_deleted_after_use_and_never_logged() {
         logs.contains(&path.display().to_string()),
         "log names the file: {logs}"
     );
+    assert!(
+        logs.contains("(or print it with: rustycloud setup-token)"),
+        "log names the command that prints the token: {logs}"
+    );
+    assert!(!logs.contains(&token), "setup token leaked into logs");
     assert!(logs.contains("https://"), "HTTPS recommendation: {logs}");
 
     server.setup_admin(ADMIN, ADMIN_PASSWORD).await;

@@ -17,6 +17,9 @@ Commands:
                                  Set a new password for USERNAME and end their sessions.
                                  Prompts twice on a TTY, or reads one line from stdin.
                                  Recovery path for a locked-out administrator.
+  healthcheck                    Ask the running server on this machine for GET /healthz:
+                                 exit 0 if healthy, 1 otherwise (container health check)
+  setup-token                    Print the first-run setup token; exit 1 once setup is done
   --version, --help
 ```
 
@@ -32,14 +35,20 @@ Commands:
 
 ## Startup behavior (`serve`)
 
+The `healthcheck` and `setup-token` commands and the data-directory lock in step 2 were added by
+[005-docker-deployment](../../005-docker-deployment/contracts/cli-additions.md).
+
 1. Load configuration (below). Invalid configuration → exit 2 with the offending key named.
-2. Create `data_dir` if missing, open or create `rustycloud.db`, apply pending migrations
-   automatically (Principle II).
+2. Create `data_dir` if missing. Open `<data_dir>/rustycloud.lock` (create, mode `0600`) and take an
+   exclusive non-blocking lock, held until exit: not writable → exit 1 naming the directory, the
+   process's uid/gid and a `chown` hint; already locked → exit 1 "already in use by another running
+   rustycloud". In a container whose `data_dir` is not a mounted volume, log a WARN. Then open or
+   create `rustycloud.db` and apply pending migrations automatically (Principle II).
 3. Reconcile trash rows with `users/*/trash/`, remove stale `uploads/*.part` (> 24 h), start the
    usage scan in the background.
 4. If no user exists, generate the setup token, write it to `<data_dir>/setup-token` (mode
    `0600`, replacing any earlier file) and log (level WARN, always shown):
-   `First-run setup: open <public_url or http://<listen>>/setup and enter the token from <data_dir>/setup-token`.
+   `First-run setup: open <public_url or http://<listen>>/setup and enter the token from <data_dir>/setup-token (or print it with: rustycloud setup-token)`.
    The token itself is never logged (Principle IV, research R8). The file is deleted when setup
    completes.
 5. If `public_url` is unset or not `https://`, log a WARN recommending HTTPS (see quickstart).

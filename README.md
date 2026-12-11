@@ -44,6 +44,20 @@ Release binaries are built with Nix: `nix build .#x86_64-linux-musl` or
 `nix build .#aarch64-linux-musl` gives one statically linked executable with the web UI inside.
 `nix build` alone builds for the current machine.
 
+## Run with Docker
+
+The same program as a container image (about 7 MB, `x86_64` and `aarch64`):
+
+```bash
+docker run -d --name rustycloud -p 8080:8080 -v rustycloud-data:/data \
+  --restart unless-stopped --stop-timeout 15 ghcr.io/jesuspinar/rustycloud:latest
+docker exec rustycloud rustycloud setup-token   # then open http://<this-machine>:8080/setup
+```
+
+[docs/docker.md](docs/docker.md) covers keeping files in a folder of your choice, a Docker
+Compose setup with automatic HTTPS that needs only your domain name, upgrades, backups and the
+admin commands.
+
 ## Run it locally
 
 ### With Nix (recommended)
@@ -68,7 +82,7 @@ normal shell.
 On a fresh data directory the server prints a line like this and waits:
 
 ```text
-WARN First-run setup: open http://127.0.0.1:8080/setup and enter the token from ./data/setup-token
+WARN First-run setup: open http://127.0.0.1:8080/setup and enter the token from ./data/setup-token (or print it with: rustycloud setup-token)
 ```
 
 1. Open <http://127.0.0.1:8080/setup>.
@@ -195,6 +209,16 @@ The two 10 GB large-file tests are skipped by default. Run them with
 `cargo test -- --ignored large_file`; they need about 10 GB of free disk.
 `scripts/perf.sh <binary> <work dir>` runs the transfer, large-folder and 1 GB-memory checks;
 the latest results are in [perf-results.md](specs/001-personal-cloud-mvp/perf-results.md).
+On a machine with Docker, `scripts/docker-smoke.sh result [step]` checks the container image and
+the compose example after `nix build .#docker-image` (steps: `image`, `run`, `compose`, `stop`,
+`admin`, or `all`).
+
+### Releasing
+
+Binaries: `nix build .#x86_64-linux-musl` and `nix build .#aarch64-linux-musl`, attached to the
+GitHub release. Container images: `scripts/release-image.sh <version>` in the dev shell builds
+both architectures and publishes `ghcr.io/jesuspinar/rustycloud:<version>` and `:latest` (run
+`scripts/docker-smoke.sh` first; log in once with `crane auth login ghcr.io`).
 
 ### Layout
 
@@ -202,9 +226,12 @@ the latest results are in [perf-results.md](specs/001-personal-cloud-mvp/perf-re
 crates/rustycloud-core/   domain logic, no HTTP: config, accounts, auth, storage, trash, quota
 crates/rustycloud/        HTTP layer (axum): web API, WebDAV, embedded UI, the binary, integration tests
 frontend/                 web UI (React, TypeScript, shadcn/ui, Vite)
-docs/                     server install guide and example systemd, Caddy and config files
-flake.nix                 dev shell and packages (native, static x86_64/aarch64 musl)
+docs/                     install guides (systemd, Docker) and example systemd, Caddy, config and
+                          compose files
+flake.nix                 dev shell and packages (native, static x86_64/aarch64 musl, container images)
 scripts/litmus.sh         WebDAV conformance run
+scripts/docker-smoke.sh   container image and compose checks (needs Docker)
+scripts/release-image.sh  publishes the container images
 specs/001-personal-cloud-mvp/
                           specification, plan, research, data model, contracts and tasks
 ```

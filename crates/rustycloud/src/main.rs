@@ -43,6 +43,10 @@ enum Command {
         #[command(subcommand)]
         command: AdminCommand,
     },
+    /// Ask the running server on this machine whether it is healthy (exit 0) or not (exit 1)
+    Healthcheck,
+    /// Print the first-run setup token
+    SetupToken,
 }
 
 #[derive(Subcommand)]
@@ -97,6 +101,10 @@ fn main() -> ExitCode {
             } => rustycloud::cli::reset_password(&config, &username, password_stdin)
                 .await
                 .map_err(Failure::Runtime),
+            Command::Healthcheck => rustycloud::cli::healthcheck(&config)
+                .await
+                .map_err(Failure::Runtime),
+            Command::SetupToken => rustycloud::cli::setup_token(&config).map_err(Failure::Runtime),
         }
     });
     match result {

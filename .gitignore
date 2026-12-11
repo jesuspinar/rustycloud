@@ -31,4 +31,5 @@ frontend/public/assets/pdfjs-*/
 
 # Environment files and logs
 .env*
+!docs/examples/docker/.env.example
 *.log
