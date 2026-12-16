@@ -1,10 +1,11 @@
 import { Cloud, FolderOpen, LogOut, Settings, Shield, Trash2 } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/auth/AuthContext";
 import { ConflictPrompt } from "@/components/offline/ConflictPrompt";
 import { OfflineAnnouncer } from "@/components/offline/OfflineAnnouncer";
 import { PendingSheet } from "@/components/offline/PendingSheet";
+import { SignOutDialog } from "@/components/offline/SignOutDialog";
 import { usePendingSaves } from "@/offline/hooks";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
@@ -25,9 +26,6 @@ import {
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBackToClose } from "@/hooks/use-back-to-close";
-
-// Only needed when someone signs out with changes not uploaded (spec 007 FR-020).
-const SignOutDialog = lazy(() => import("@/components/offline/SignOutDialog").then((m) => ({ default: m.SignOutDialog })));
 
 /**
  * A menu entry. On a narrow screen, choosing it closes the menu sheet (FR-011). It navigates
@@ -134,11 +132,9 @@ export function AppLayout() {
           </div>
           <ConflictPrompt onReview={() => setSheetOpen(true)} />
           <OfflineAnnouncer />
-          {confirmSignOut && (
-            <Suspense fallback={null}>
-              <SignOutDialog pending={pending} onCancel={() => setConfirmSignOut(false)} onConfirm={() => void doSignOut()} />
-            </Suspense>
-          )}
+          {/* Part of the main bundle: signing out with changes not uploaded (spec 007 FR-020)
+              happens mostly offline, when a tab with no service worker could not download it. */}
+          {confirmSignOut && <SignOutDialog pending={pending} onCancel={() => setConfirmSignOut(false)} onConfirm={() => void doSignOut()} />}
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>

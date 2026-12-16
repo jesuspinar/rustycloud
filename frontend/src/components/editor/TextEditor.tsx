@@ -1,14 +1,16 @@
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useDeferredValue, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CloudUpload, Columns2, Download, Eye, Pencil, Save, X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { Entry } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { LoadBoundary, LoadFailed } from "@/components/LoadBoundary";
 import { Button } from "@/components/ui/button";
 import { useEditorHistory } from "@/hooks/use-editor-history";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTextDocument } from "@/hooks/use-text-document";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisualViewportHeight } from "@/hooks/use-visual-viewport";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { cn } from "@/lib/utils";
 import { isMarkdown } from "@/lib/editable";
 import { formatRelative } from "@/lib/format";
@@ -51,7 +53,7 @@ export interface TextEditorProps {
 }
 
 // The Markdown parser is only downloaded when Preview is first chosen (research R9).
-const MarkdownPreview = lazy(() => import("./MarkdownPreview"));
+const MarkdownPreview = lazyRetry(() => import("./MarkdownPreview"));
 
 /** data-model.md "Preview mode". */
 type Mode = "edit" | "preview" | "split";
@@ -436,9 +438,11 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
           />
           {mode !== "edit" && (
             <section role="region" aria-label="Preview" className={cn("min-h-0 flex-1 overflow-auto p-3 sm:p-4", mode === "split" && "basis-1/2")}>
-              <Suspense fallback={<p className="text-sm text-muted-foreground">Loading preview…</p>}>
-                <MarkdownPreview text={shownPreview} />
-              </Suspense>
+              <LoadBoundary fallback={(retry) => <LoadFailed what="the preview" onRetry={retry} />}>
+                <Suspense fallback={<p className="text-sm text-muted-foreground">Loading preview…</p>}>
+                  <MarkdownPreview text={shownPreview} />
+                </Suspense>
+              </LoadBoundary>
             </section>
           )}
         </div>

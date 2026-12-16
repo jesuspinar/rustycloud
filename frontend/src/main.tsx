@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./App";
+import { AppFailed, LoadBoundary } from "./components/LoadBoundary";
 import { AuthProvider } from "./auth/AuthContext";
 import { OfflineProvider } from "./offline/OfflineContext";
 import { registerShellWorker } from "./sw/register";
@@ -17,12 +18,15 @@ registerShellWorker();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <OfflineProvider>
-          <App />
-        </OfflineProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    {/* Any error while rendering shows a way back instead of an empty page. */}
+    <LoadBoundary fallback={() => <AppFailed />}>
+      <BrowserRouter>
+        <AuthProvider>
+          <OfflineProvider>
+            <App />
+          </OfflineProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </LoadBoundary>
   </StrictMode>,
 );

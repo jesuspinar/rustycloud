@@ -1,5 +1,5 @@
 import { ChevronDown, Copy, Download, FilePlus, FolderInput, FolderPlus, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, archiveUrl, contentUrl, encodePath, errorFrom } from "@/api/client";
 import type { Conflict, Entry, Listing, TrashEntry } from "@/api/types";
@@ -13,6 +13,7 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { SelectionBar } from "@/components/SelectionBar";
 import { SortMenu } from "@/components/SortMenu";
 import { UploadQueue } from "@/components/UploadQueue";
+import { LoadBoundary, LoadFailed } from "@/components/LoadBoundary";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,6 +29,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useUploadQueue, type ConflictAnswer } from "@/hooks/use-upload-queue";
 import { compare, DEFAULT_SORT, type SortState } from "@/lib/file-sort";
 import { joinPath } from "@/lib/format";
+import { lazyRetry } from "@/lib/lazy-retry";
 import { cn } from "@/lib/utils";
 import { defaultNewName, hasEditableName, isEditable, newTextFileName } from "@/lib/editable";
 import { editorRoute, folderRoute, openTarget, viewerRoute } from "@/lib/routes";
@@ -41,9 +43,9 @@ import { listAvailableOffline } from "@/offline/store";
 const OFFLINE = "You're offline";
 
 // The viewer (spec 004), with its image and PDF code, is only downloaded once a file is opened.
-const FileViewer = lazy(() => import("@/components/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
+const FileViewer = lazyRetry(() => import("@/components/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
 // The text editor (spec 006) is likewise only downloaded once a text file is opened.
-const TextEditor = lazy(() => import("@/components/editor/TextEditor").then((m) => ({ default: m.TextEditor })));
+const TextEditor = lazyRetry(() => import("@/components/editor/TextEditor").then((m) => ({ default: m.TextEditor })));
 
 type Prompt =
   | { kind: "new-folder" }
@@ -521,36 +523,40 @@ export function Files() {
       </div>
 
       {listing && viewName !== null && (
-        <Suspense fallback={null}>
-          <FileViewer
-            name={viewName}
-            entry={viewEntry}
-            sequence={sequence}
-            // Steps replace the viewer's history entry, so one Back still closes it (FR-018).
-            onStep={(entry) => navigate(viewerRoute(dir, entry.name), { replace: true, state: location.state })}
-            onClose={closeViewer}
-            onDownload={(entry) => download([entry])}
-          />
-        </Suspense>
+        <LoadBoundary fallback={(retry) => <LoadFailed floating what="the viewer" onRetry={retry} onClose={closeViewer} />}>
+          <Suspense fallback={null}>
+            <FileViewer
+              name={viewName}
+              entry={viewEntry}
+              sequence={sequence}
+              // Steps replace the viewer's history entry, so one Back still closes it (FR-018).
+              onStep={(entry) => navigate(viewerRoute(dir, entry.name), { replace: true, state: location.state })}
+              onClose={closeViewer}
+              onDownload={(entry) => download([entry])}
+            />
+          </Suspense>
+        </LoadBoundary>
       )}
 
       {editName !== null && editorFor === editName && (
-        <Suspense fallback={null}>
-          <TextEditor
-            name={editName}
-            entry={editEntry}
-            dir={dir}
-            offline={offline && !listing}
-            onClose={closeEditor}
-            onDownload={(entry) => download([entry])}
-            onSaved={afterChange}
-            // After Save as copy the editor edits the copy: same history entry, new address.
-            onSwitchFile={(name) => {
-              navigate(editorRoute(dir, name), { replace: true, state: location.state });
-              afterChange();
-            }}
-          />
-        </Suspense>
+        <LoadBoundary fallback={(retry) => <LoadFailed floating what="the editor" onRetry={retry} onClose={closeEditor} />}>
+          <Suspense fallback={null}>
+            <TextEditor
+              name={editName}
+              entry={editEntry}
+              dir={dir}
+              offline={offline && !listing}
+              onClose={closeEditor}
+              onDownload={(entry) => download([entry])}
+              onSaved={afterChange}
+              // After Save as copy the editor edits the copy: same history entry, new address.
+              onSwitchFile={(name) => {
+                navigate(editorRoute(dir, name), { replace: true, state: location.state });
+                afterChange();
+              }}
+            />
+          </Suspense>
+        </LoadBoundary>
       )}
 
       {conflict && (
