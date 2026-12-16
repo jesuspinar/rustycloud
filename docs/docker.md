@@ -170,7 +170,7 @@ To upgrade only when you choose, use a version instead of `latest`: `IMAGE_TAG=0
 To update the compose file itself, download it again over the old one. Your `.env` stays as it
 is.
 
-When stopping, rustycloud lets running uploads and downloads finish for up to 10 seconds. The
+When stopping, rustycloud lets running uploads and downloads finish for up to 8 seconds. The
 compose file allows 15 seconds before Docker forces it. With `docker run`, pass
 `--stop-timeout 15` (Docker's default is 10).
 

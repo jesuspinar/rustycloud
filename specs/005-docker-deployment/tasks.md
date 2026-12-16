@@ -144,7 +144,7 @@ Run T006–T010 and confirm they fail (or don't compile) for the missing behavio
     - the two FR-019 warnings (no volume means data loss; a plain HTTP port exposed to the internet).
   - **"Building the image yourself"** gives `nix build .#docker-image && docker load < result` and the `nixos/nix` fallback from R1.
 - [X] T021 [P] [US1] Add a "Run with Docker" section to `README.md` after "Install on a server", with the one-line `docker run` command and a link to `docs/docker.md`. Add one sentence at the top of `docs/install.md` pointing container users to `docs/docker.md`.
-- [ ] T022 [US1] Run `scripts/docker-smoke.sh result image` and `scripts/docker-smoke.sh result run` against `nix build .#docker-image` on a Docker machine and fix every failure. Then run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- [X] T022 [US1] Run `scripts/docker-smoke.sh result image` and `scripts/docker-smoke.sh result run` against `nix build .#docker-image` on a Docker machine and fix every failure. Then run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 
 **Checkpoint**: User Story 1 is fully functional. The image runs with one command and is
 releasable by hand.

@@ -211,7 +211,7 @@ self-hosters already know.
 
 **Hardening in the compose file** (not operator-editable):
 - `rustycloud`: `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`,
-  no published ports, `stop_grace_period: 15s` (the server drains for up to 10 s, R10).
+  no published ports, `stop_grace_period: 15s` (the server drains for up to 8 s, R10).
 - Network `backend`: `internal: true` (no route out, enforcing "no outbound connections"), fixed
   subnet `172.31.240.0/28`, holding only `rustycloud` and `caddy`.
 - `RUSTYCLOUD_TRUSTED_PROXIES='["172.31.240.0/28"]'`: only Caddy can reach rustycloud on that
@@ -231,6 +231,10 @@ to edit the compose file).
 **.gitignore**: it ignores `.env*`; add `!docs/examples/docker/.env.example`.
 
 ## R10. Stopping within Docker's timeouts (FR-012, SC-007)
+
+**Amended 2026-12-16**: the server's drain shrank from 10 s to 8 s. With a 10 s drain, a stop
+during an upload took 10–11 s on a Docker host (see validation.md), missing SC-007; 8 s leaves
+room for the runtime's own overhead and still meets FR-012 ("up to 10 seconds").
 
 **Decision**: No server change. The compose file sets `stop_grace_period: 15s`; docs suggest
 `--stop-timeout 15` for `docker run`. Docker's default is 10 s, equal to the server's maximum

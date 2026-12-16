@@ -146,7 +146,8 @@ async fn serve(config: Config) -> Result<(), Failure> {
     tracing::info!(listen = %listen, version = env!("CARGO_PKG_VERSION"), "rustycloud is listening");
     let periodic = rustycloud::tasks::spawn_periodic(state.clone());
 
-    // Step 6: serve until SIGINT/SIGTERM, then drain in-flight requests for up to 10 s.
+    // Step 6: serve until SIGINT/SIGTERM, then drain in-flight requests for up to 8 s, so a stop
+    // completes within 10 s including runtime overhead (SC-007).
     let (stopping_tx, stopping_rx) = tokio::sync::oneshot::channel::<()>();
     let app = rustycloud::app(state).into_make_service_with_connect_info::<SocketAddr>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
@@ -156,7 +157,7 @@ async fn serve(config: Config) -> Result<(), Failure> {
     });
     let drain_deadline = async move {
         if stopping_rx.await.is_ok() {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(8)).await;
         } else {
             std::future::pending::<()>().await;
         }
@@ -166,7 +167,7 @@ async fn serve(config: Config) -> Result<(), Failure> {
             result.map_err(|e| Failure::Runtime(format!("server error: {e}")))?;
         }
         () = drain_deadline => {
-            tracing::warn!("in-flight requests did not finish within 10 s; exiting");
+            tracing::warn!("in-flight requests did not finish within 8 s; exiting");
         }
     }
     periodic.abort();

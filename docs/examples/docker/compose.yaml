@@ -19,7 +19,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    # rustycloud finishes in-flight requests for up to 10 s when stopped.
+    # rustycloud finishes in-flight requests for up to 8 s when stopped.
     stop_grace_period: 15s
     environment:
       RUSTYCLOUD_PUBLIC_URL: https://${DOMAIN:?Set DOMAIN in .env to the name people use to reach rustycloud, e.g. cloud.example.com}

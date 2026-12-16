@@ -100,7 +100,7 @@ Things worth knowing:
   `RUSTYCLOUD_DATA_DIR=/tmp/rc-test cargo run -- serve`. Deleting `./data` deletes the files in it.
 - Without `RUSTYCLOUD_LISTEN`, the server listens on `0.0.0.0:8080`, which is every interface,
   so other devices on your network can reach it.
-- Stop it with Ctrl+C. It finishes running requests for up to 10 seconds.
+- Stop it with Ctrl+C. It finishes running requests for up to 8 seconds.
 
 ### Connect a WebDAV client
 
