@@ -989,3 +989,123 @@ async fn large_file_ten_gigabytes_upload_range_and_zip64() {
         "ZIP64 end record present"
     );
 }
+
+// --- Spec 006 (text editor): server behavior the editor relies on (contract §1, research R1) ---
+
+/// `PUT` with the ETag of the version the editor loaded, as the editor sends it.
+async fn put_if_match(
+    server: &TestServer,
+    client: &reqwest::Client,
+    path: &str,
+    etag: &str,
+    body: &str,
+) -> reqwest::Response {
+    client
+        .put(server.api(&format!("/content/{}", enc(path.trim_start_matches('/')))))
+        .header("if-match", format!("\"{etag}\""))
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn stale_if_match_on_a_deleted_file_is_refused_and_creates_nothing() {
+    let (server, alice) = TestServer::with_admin().await;
+    let entry = upload(&server, &alice, "/Notes/todo.md", "milk").await;
+    let etag = entry["etag"].as_str().unwrap().to_string();
+    let res = post_json(
+        &server,
+        &alice,
+        "/delete",
+        json!({"paths": ["/Notes/todo.md"]}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = put_if_match(&server, &alice, "/Notes/todo.md", &etag, "milk and eggs").await;
+    expect_error(res, StatusCode::PRECONDITION_FAILED, "precondition_failed").await;
+    assert!(
+        names(&server, &alice, "/Notes").await.is_empty(),
+        "the editor's save must not recreate a deleted file"
+    );
+}
+
+#[tokio::test]
+async fn keep_both_after_a_stale_write_adds_a_numbered_copy() {
+    let (server, alice) = TestServer::with_admin().await;
+    let entry = upload(&server, &alice, "/todo.md", "v1").await;
+    let etag = entry["etag"].as_str().unwrap().to_string();
+    // Another device changes the file after the editor loaded it.
+    let res = put_if_match(&server, &alice, "/todo.md", &etag, "from the phone").await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = put_if_match(&server, &alice, "/todo.md", &etag, "from the laptop").await;
+    expect_error(res, StatusCode::PRECONDITION_FAILED, "precondition_failed").await;
+
+    // Save as copy: same path, keep_both, no If-Match.
+    let res = alice
+        .put(server.api("/content/todo.md?conflict=keep_both"))
+        .body("from the laptop")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let copy: Value = res.json().await.unwrap();
+    assert_eq!(copy["name"], "todo (1).md");
+    let original = download(&server, &alice, "/todo.md")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(original, "from the phone");
+    let saved = download(&server, &alice, "/todo (1).md")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(saved, "from the laptop");
+}
+
+#[tokio::test]
+async fn a_replace_fits_the_quota_through_the_size_credit() {
+    let server = TestServer::start().await;
+    server.setup_admin("admin", "correct horse battery").await;
+    let bob = server
+        .user_client("bob", "bob's long password", Some(1010))
+        .await;
+    let entry = upload(&server, &bob, "/notes.txt", "a".repeat(1000)).await;
+    let etag = entry["etag"].as_str().unwrap().to_string();
+
+    // Only 10 bytes are free, but replacing credits the old 1000 bytes: 1005 fits.
+    let res = put_if_match(&server, &bob, "/notes.txt", &etag, &"b".repeat(1005)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let entry: Value = res.json().await.unwrap();
+    let etag = entry["etag"].as_str().unwrap().to_string();
+
+    // 2000 bytes do not fit, and the stored file is left as it was.
+    let res = put_if_match(&server, &bob, "/notes.txt", &etag, &"c".repeat(2000)).await;
+    expect_error(res, StatusCode::PAYLOAD_TOO_LARGE, "quota_exceeded").await;
+    let stored = download(&server, &bob, "/notes.txt")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(stored, "b".repeat(1005));
+}
+
+#[tokio::test]
+async fn a_same_length_rewrite_changes_the_etag() {
+    let (server, alice) = TestServer::with_admin().await;
+    let first = upload(&server, &alice, "/a.txt", "aaaa").await;
+    let etag = first["etag"].as_str().unwrap().to_string();
+    let res = put_if_match(&server, &alice, "/a.txt", &etag, "bbbb").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let header = res.headers()["etag"].to_str().unwrap().to_string();
+    let second: Value = res.json().await.unwrap();
+    assert_ne!(second["etag"], first["etag"]);
+    assert_eq!(header, format!("\"{}\"", second["etag"].as_str().unwrap()));
+    // The old ETag no longer matches, so a stale editor cannot overwrite "bbbb".
+    let res = put_if_match(&server, &alice, "/a.txt", &etag, "cccc").await;
+    expect_error(res, StatusCode::PRECONDITION_FAILED, "precondition_failed").await;
+}

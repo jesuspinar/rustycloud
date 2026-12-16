@@ -138,3 +138,29 @@ describe("image viewer stage (spec 004)", () => {
     expect(ratio(neutral300, hex(stage))).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+// Spec 006 FR-030, SC-009: the text editor's own color combinations, in both appearances.
+// Its toolbar, status ("Unsaved changes": --muted-foreground) and mode toggle (--secondary)
+// use pairs already checked above; these are the ones it adds.
+describe("text editor (spec 006)", () => {
+  const cases = Object.entries(THEMES).map(([theme, t]) => ({ theme, t }));
+  const color = (t: Map<string, string>, token: string, on: RGB = [1, 1, 1]) => over(oklch(t.get(token)!), on);
+
+  it.each(cases)("$theme: banner text and icon on the faint destructive background", ({ t }) => {
+    const page = color(t, "--background");
+    // EditorBanner: bg-destructive/10 over the page.
+    const banner = over({ ...oklch(t.get("--destructive")!), alpha: 0.1 }, page);
+    expect(ratio(color(t, "--foreground", banner), banner)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(color(t, "--destructive", banner), banner)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(cases)("$theme: preview links are readable as text", ({ t }) => {
+    const page = color(t, "--background");
+    expect(ratio(color(t, "--primary", page), page)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(cases)("$theme: preview code text on its muted background", ({ t }) => {
+    const code = color(t, "--muted", color(t, "--background"));
+    expect(ratio(color(t, "--foreground", code), code)).toBeGreaterThanOrEqual(4.5);
+  });
+});

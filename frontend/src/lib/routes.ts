@@ -15,21 +15,47 @@ export function viewerRoute(dir: string, name: string): string {
 }
 
 /**
+ * The address of the editor showing `name` in folder `dir` (spec 006 research R7, contract §2):
+ * the folder route (data-model.md "Editor route.folder") plus `?edit=<file name>`.
+ */
+export function editorRoute(dir: string, name: string): string {
+  return `${folderRoute(dir)}?edit=${encodeURIComponent(name)}`;
+}
+
+/** The decoded value of `key` in a query string, or `null` when missing, empty or malformed. */
+export function searchParam(search: string, key: string): string | null {
+  const prefix = `${key}=`;
+  const raw = search
+    .replace(/^\?/, "")
+    .split("&")
+    .find((p) => p.startsWith(prefix));
+  if (raw === undefined) return null;
+  try {
+    const value = decodeURIComponent(raw.slice(prefix.length).replace(/\+/g, " "));
+    return value === "" ? null : value;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The file name in a `?view=` query, or `null`. It is only a name to look up in the folder
  * listing, never a path (data-model.md "Viewer route.view").
  */
 export function viewParam(search: string): string | null {
-  const raw = search
-    .replace(/^\?/, "")
-    .split("&")
-    .find((p) => p.startsWith("view="));
-  if (raw === undefined) return null;
-  try {
-    const name = decodeURIComponent(raw.slice("view=".length).replace(/\+/g, " "));
-    return name === "" ? null : name;
-  } catch {
-    return null;
-  }
+  return searchParam(search, "view");
+}
+
+/**
+ * Which overlay the address asks for: the editor (`?edit=`, data-model.md "Editor route.edit")
+ * or the viewer (`?view=`). `edit` wins when both are present. Either is only a name to look up
+ * in the folder listing, never a path.
+ */
+export function openTarget(search: string): { kind: "edit" | "view"; name: string } | null {
+  const edit = searchParam(search, "edit");
+  if (edit !== null) return { kind: "edit", name: edit };
+  const view = viewParam(search);
+  return view === null ? null : { kind: "view", name: view };
 }
 
 /** The folder path for the raw, still percent-encoded part of the URL after `/files/`. */

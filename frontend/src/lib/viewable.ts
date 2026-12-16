@@ -22,7 +22,8 @@ const TYPES: Record<string, { kind: ViewableKind; mime: string | null }> = {
   pdf: { kind: "pdf", mime: null },
 };
 
-function extension(name: string): string | null {
+/** The lower-cased text after the last dot, or `null` for no dot, a trailing dot, or a hidden file such as `.pdf`. */
+export function extension(name: string): string | null {
   const dot = name.lastIndexOf(".");
   // No dot, a trailing dot, or only a leading dot (".pdf" is a hidden file named "pdf").
   if (dot <= 0 || dot === name.length - 1) return null;

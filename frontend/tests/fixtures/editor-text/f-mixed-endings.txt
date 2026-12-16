@@ -1,0 +1,4 @@
+lf one
+lf two
+crlf
+lone crlf three

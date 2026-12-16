@@ -11,6 +11,12 @@ program with the web interface and database built in, and keeps your files as pl
   the arrow keys or a swipe, zoom in, jump to a PDF page, or download from there. The PDF
   reader is part of rustycloud and works the same on every device. Other files, including
   iPhone HEIC photos, download as before.
+- **Notes and Markdown edit in the browser**: `.txt` and `.md` files up to 5 MB open in a
+  simple editor. Save with **Save** or Ctrl+S / ⌘S; nothing is written until you do. If the
+  file changed on another device meanwhile, rustycloud asks instead of overwriting: save as a
+  copy, replace, or reload. **New text file** creates one, and Markdown files have a
+  formatted **Preview** (side by side on wide screens). Line endings and encoding are kept as
+  they were.
 - **Files in the apps you already use**: file managers (GNOME Files, Dolphin, Finder, Windows
   Explorer), phone apps and sync tools such as rclone connect over **WebDAV**, each device
   with its own revocable app password.
@@ -121,9 +127,11 @@ To test from a phone or another computer, listen on your LAN address instead, fo
 Open `http://<your-ip>:8080` in the phone's browser. Below 768 pixels wide, the web UI switches
 to a phone layout:
 
-- Files and the trash show as a list. Tap a folder to open it, a photo or PDF to view it, and
-  any other file to download it. Each item's **⋮** button has the other actions, including
-  **Download** for photos and PDFs.
+- Files and the trash show as a list. Tap a folder to open it, a photo or PDF to view it, a
+  `.txt` or `.md` file to edit it, and any other file to download it. Each item's **⋮**
+  button has the other actions, including **Download** for photos, PDFs and text files.
+- In the editor, the text and **Save** stay above the on-screen keyboard. The back gesture
+  returns to the list, asking first if there are unsaved changes.
 - In the viewer, swipe left or right for the next or previous photo, pinch or double-tap to
   zoom, and use the back gesture to return to the list.
 - Long-press an item to select several. Tap more items to add them, then use the bar at the

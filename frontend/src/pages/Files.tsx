@@ -1,7 +1,7 @@
-import { ChevronDown, Copy, Download, FolderInput, FolderPlus, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
+import { ChevronDown, Copy, Download, FilePlus, FolderInput, FolderPlus, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { ApiError, api, archiveUrl, contentUrl, encodePath } from "@/api/client";
+import { ApiError, api, archiveUrl, contentUrl, encodePath, errorFrom } from "@/api/client";
 import type { Conflict, Entry, Listing, TrashEntry } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
@@ -29,15 +29,19 @@ import { useUploadQueue, type ConflictAnswer } from "@/hooks/use-upload-queue";
 import { compare, DEFAULT_SORT, type SortState } from "@/lib/file-sort";
 import { joinPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { folderRoute, viewerRoute, viewParam } from "@/lib/routes";
+import { defaultNewName, hasEditableName, isEditable, newTextFileName } from "@/lib/editable";
+import { editorRoute, folderRoute, openTarget, viewerRoute } from "@/lib/routes";
 import { sourcesFromInput } from "@/lib/uploads";
 import { isViewable } from "@/lib/viewable";
 
 // The viewer (spec 004), with its image and PDF code, is only downloaded once a file is opened.
 const FileViewer = lazy(() => import("@/components/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
+// The text editor (spec 006) is likewise only downloaded once a text file is opened.
+const TextEditor = lazy(() => import("@/components/editor/TextEditor").then((m) => ({ default: m.TextEditor })));
 
 type Prompt =
   | { kind: "new-folder" }
+  | { kind: "new-text-file" }
   | { kind: "rename"; entry: Entry }
   | { kind: "transfer"; op: "move" | "copy"; entries: Entry[] };
 
@@ -64,6 +68,26 @@ function errorMessage(err: unknown): string {
     }
   }
   return "Something went wrong.";
+}
+
+/**
+ * Creates an empty file, never replacing anything (`conflict=fail`, spec 006 FR-019). Resolves
+ * with the created Entry; a taken or invalid name rejects with the server's ApiError.
+ */
+async function createEmptyFile(path: string): Promise<Entry> {
+  let res: Response;
+  try {
+    res = await fetch(`${contentUrl(path)}?conflict=fail`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: new Uint8Array(0),
+    });
+  } catch {
+    throw new ApiError(0, "network", "Cannot reach the server.");
+  }
+  if (!res.ok) throw await errorFrom(res);
+  return (await res.json()) as Entry;
 }
 
 /** Starts a browser download without leaving the page (responses are `attachment`s). */
@@ -242,6 +266,8 @@ export function Files() {
 
   function open(entry: Entry) {
     if (entry.kind === "folder") navigate(folderRoute(entry.path), { replace: selecting });
+    // One history entry for the editor (spec 006 research R7, data-model.md "Editor route").
+    else if (isEditable(entry)) navigate(editorRoute(dir, entry.name), { state: { editorFromList: true } });
     // One history entry for the viewer, so Back closes it (spec 004 research R6).
     else if (isViewable(entry)) navigate(viewerRoute(dir, entry.name), { state: { viewerFromList: true } });
     else download([entry]);
@@ -249,12 +275,30 @@ export function Files() {
 
   // The viewer (spec 004): `?view=<name>` is only looked up among this folder's viewable
   // files, never used as a path (data-model.md "Viewer route.view").
-  const viewName = viewParam(location.search);
+  const target = openTarget(location.search);
+  const viewName = target?.kind === "view" ? target.name : null;
   const viewEntry = viewName === null ? null : (entries.find((e) => e.name === viewName && isViewable(e)) ?? null);
   // Previous/Next follow the list exactly: same sort, folders and other files left out
   // (data-model.md "Folder sequence.index").
   const sequence = useMemo(() => entries.filter(isViewable).sort((a, b) => compare(a, b, sort)), [entries, sort]);
   const viewerFromList = (location.state as { viewerFromList?: boolean } | null)?.viewerFromList === true;
+
+  // The editor (spec 006): `?edit=<name>` is only looked up among this folder's text files,
+  // never used as a path (data-model.md "Editor route.edit"). A text file over the size limit
+  // is still found, so the editor can say it is too large.
+  const editName = target?.kind === "edit" ? target.name : null;
+  const editEntry = editName === null ? null : (entries.find((e) => e.name === editName && e.kind === "file" && hasEditableName(e.name)) ?? null);
+  const editorFromList = (location.state as { editorFromList?: boolean } | null)?.editorFromList === true;
+  // Once open, the editor stays mounted even if a later listing refresh fails, so unsaved text
+  // is never dropped by a network error (state adjusted while rendering, not in an effect).
+  const [editorFor, setEditorFor] = useState<string | null>(null);
+  if (editName === null && editorFor !== null) setEditorFor(null);
+  else if (editName !== null && listing && editorFor !== editName) setEditorFor(editName);
+
+  function closeEditor() {
+    if (editorFromList) navigate(-1);
+    else navigate(folderRoute(dir), { replace: true });
+  }
 
   function closeViewer() {
     // Opened from this list: going back removes the viewer's entry. Reloaded or opened from a
@@ -266,14 +310,15 @@ export function Files() {
   // Focus returns to the row of the last file viewed, however the viewer was closed (FR-005).
   const listRef = useRef<FileListHandle>(null);
   const lastViewed = useRef<string | null>(null);
+  const openName = target?.name ?? null;
   useEffect(() => {
-    if (viewName !== null) {
-      lastViewed.current = viewName;
+    if (openName !== null) {
+      lastViewed.current = openName;
     } else if (lastViewed.current !== null) {
       listRef.current?.focusEntry(lastViewed.current);
       lastViewed.current = null;
     }
-  }, [viewName]);
+  }, [openName]);
 
   const folderName = dir === "/" ? "Files" : dir.split("/").pop()!;
 
@@ -304,13 +349,23 @@ export function Files() {
           )}
           {narrow && <SortMenu sort={sort} onChange={setSort} className="mr-auto size-11" />}
           {narrow ? (
-            <Button variant="outline" size="icon" className="size-11" aria-label="New folder" onClick={() => setPrompt({ kind: "new-folder" })}>
-              <FolderPlus aria-hidden />
-            </Button>
+            <>
+              <Button variant="outline" size="icon" className="size-11" aria-label="New folder" onClick={() => setPrompt({ kind: "new-folder" })}>
+                <FolderPlus aria-hidden />
+              </Button>
+              <Button variant="outline" size="icon" className="size-11" aria-label="New text file" onClick={() => setPrompt({ kind: "new-text-file" })}>
+                <FilePlus aria-hidden />
+              </Button>
+            </>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
-              <FolderPlus aria-hidden /> New folder
-            </Button>
+            <>
+              <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
+                <FolderPlus aria-hidden /> New folder
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-text-file" })}>
+                <FilePlus aria-hidden /> New text file
+              </Button>
+            </>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -425,6 +480,24 @@ export function Files() {
         </Suspense>
       )}
 
+      {editName !== null && editorFor === editName && (
+        <Suspense fallback={null}>
+          <TextEditor
+            name={editName}
+            entry={editEntry}
+            dir={dir}
+            onClose={closeEditor}
+            onDownload={(entry) => download([entry])}
+            onSaved={afterChange}
+            // After Save as copy the editor edits the copy: same history entry, new address.
+            onSwitchFile={(name) => {
+              navigate(editorRoute(dir, name), { replace: true, state: location.state });
+              afterChange();
+            }}
+          />
+        </Suspense>
+      )}
+
       {conflict && (
         <ConflictDialog
           open
@@ -453,6 +526,30 @@ export function Files() {
             } catch (err) {
               return errorMessage(err);
             }
+          }}
+        />
+      )}
+      {prompt?.kind === "new-text-file" && (
+        <PromptDialog
+          title="New text file"
+          label="File name"
+          initial={defaultNewName(entries.map((e) => e.name))}
+          submitLabel="Create"
+          onClose={() => setPrompt(null)}
+          onSubmit={async (input) => {
+            const checked = newTextFileName(input, entries.map((e) => e.name));
+            if (!checked.ok) return checked.error;
+            let created: Entry;
+            try {
+              created = await createEmptyFile(joinPath(dir, checked.name));
+            } catch (err) {
+              return errorMessage(err);
+            }
+            // Listed at once, so the editor finds it before the refreshed listing arrives.
+            setListing((l) => (l ? { ...l, entries: [...l.entries.filter((e) => e.name !== created.name), created] } : l));
+            afterChange();
+            navigate(editorRoute(dir, created.name), { state: { editorFromList: true } });
+            return null;
           }}
         />
       )}

@@ -8,7 +8,7 @@ type JsonReply = { status: number; body?: unknown };
 /** A binary reply, streamed in 64 KiB chunks so download progress can be observed. */
 type BytesReply = { status: number; bytes: Uint8Array; headers?: Record<string, string> };
 type Reply = JsonReply | BytesReply;
-type Handler = (url: string, init: RequestInit) => Reply | Promise<Reply> | undefined;
+type Handler = (url: string, init: RequestInit) => Reply | Promise<Reply | undefined> | undefined;
 
 function abortError() {
   return new DOMException("The operation was aborted.", "AbortError");

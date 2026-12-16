@@ -13,6 +13,7 @@ import { useGridSelection, type FileAction, type FileListHandle } from "@/hooks/
 import { compare, DEFAULT_SORT, type SortKey, type SortState } from "@/lib/file-sort";
 import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { isEditable } from "@/lib/editable";
 import { isViewable } from "@/lib/viewable";
 
 export type { SortKey } from "@/lib/file-sort";
@@ -23,7 +24,7 @@ interface FileListProps {
   /** Names of the selected entries. */
   selected: ReadonlySet<string>;
   onSelectedChange: (next: Set<string>) => void;
-  /** Opens a folder or a viewable file, or downloads any other file. */
+  /** Opens a folder, a viewable file (viewer) or an editable file (editor), or downloads any other file. */
   onOpen: (entry: Entry) => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
   /** Sort order, when the parent owns it (kept across layout switches, FR-004). */
@@ -180,8 +181,8 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                     </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
-                    <ContextMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) ? "Open" : "Download"}</ContextMenuItem>
-                    {isViewable(entry) && <ContextMenuItem onSelect={() => onAction("download", [entry])}>Download</ContextMenuItem>}
+                    <ContextMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) || isEditable(entry) ? "Open" : "Download"}</ContextMenuItem>
+                    {(isViewable(entry) || isEditable(entry)) && <ContextMenuItem onSelect={() => onAction("download", [entry])}>Download</ContextMenuItem>}
                     {entry.kind === "folder" && <ContextMenuItem onSelect={() => onAction("download", targetsFor(entry))}>Download as ZIP</ContextMenuItem>}
                     <ContextMenuSeparator />
                     <ContextMenuItem disabled={targetsFor(entry).length !== 1} onSelect={() => onAction("rename", [entry])}>

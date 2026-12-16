@@ -17,6 +17,7 @@ import { useLongPress } from "@/hooks/use-long-press";
 import { compare, type SortState } from "@/lib/file-sort";
 import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { isEditable } from "@/lib/editable";
 import { isViewable } from "@/lib/viewable";
 
 interface FileListNarrowProps {
@@ -24,7 +25,7 @@ interface FileListNarrowProps {
   /** Names of the selected entries. */
   selected: ReadonlySet<string>;
   onSelectedChange: (next: Set<string>) => void;
-  /** Opens a folder or a viewable file, or downloads any other file. */
+  /** Opens a folder, a viewable file (viewer) or an editable file (editor), or downloads any other file. */
   onOpen: (entry: Entry) => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
   /** Owned by the page, shared with the wide table (data-model.md `SortState.key`, `SortState.dir`). */
@@ -223,8 +224,8 @@ function ItemMenu({ entry, open, onOpenChange, onOpen, onSelect, onAction }: Ite
       <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel className="break-all text-foreground">{entry.name}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) ? "Open" : "Download"}</DropdownMenuItem>
-        {isViewable(entry) && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) || isEditable(entry) ? "Open" : "Download"}</DropdownMenuItem>
+        {(isViewable(entry) || isEditable(entry)) && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download</DropdownMenuItem>}
         {entry.kind === "folder" && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download as ZIP</DropdownMenuItem>}
         <DropdownMenuItem onSelect={onSelect}>Select</DropdownMenuItem>
         <DropdownMenuSeparator />

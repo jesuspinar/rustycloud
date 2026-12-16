@@ -33,9 +33,25 @@ export function setUnauthorizedHandler(handler: () => void) {
   onUnauthorized = handler;
 }
 
+/** How many open editors hold unsaved text (spec 006 research R8). */
+let holds = 0;
+
+/**
+ * While held, a 401 still fails the request but does not redirect to the sign-in page, which
+ * would discard text the person has not saved yet (spec 006 FR-014). Each `true` must be
+ * matched by a `false`.
+ */
+export function holdUnauthorized(hold: boolean) {
+  holds = Math.max(0, holds + (hold ? 1 : -1));
+}
+
+function unauthorized() {
+  if (holds === 0) onUnauthorized();
+}
+
 /** For requests made outside `api` (viewer downloads, the PDF reader) that got a 401. */
 export function notifyUnauthorized() {
-  onUnauthorized();
+  unauthorized();
 }
 
 /**
@@ -93,7 +109,7 @@ async function request<T>(method: string, path: string, body?: unknown, opts: Re
   }
   if (!res.ok) {
     const err = await errorFrom(res);
-    if (res.status === 401 && !opts.allowUnauthorized) onUnauthorized();
+    if (res.status === 401 && !opts.allowUnauthorized) unauthorized();
     throw err;
   }
   if (res.status === 204) return undefined as T;

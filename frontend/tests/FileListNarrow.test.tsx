@@ -95,10 +95,14 @@ describe("FileListNarrow (Story 1)", () => {
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Download as ZIP" }));
     expect(props.onAction).toHaveBeenLastCalledWith("download", [expect.objectContaining({ name: "Photos" })]);
 
+    // A .txt file opens in the editor (spec 006), so it gets Open and Download.
     menu = await openActions("beta.txt");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Download", "Select", "Rename", "Move to…", "Copy to…", "Move to trash"]);
-    await userEvent.click(within(menu).getByRole("menuitem", { name: "Download" }));
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open", "Download", "Select", "Rename", "Move to…", "Copy to…", "Move to trash"]);
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Open" }));
     expect(props.onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ name: "beta.txt" }));
+    menu = await openActions("beta.txt");
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Download" }));
+    expect(props.onAction).toHaveBeenLastCalledWith("download", [expect.objectContaining({ name: "beta.txt" })]);
 
     for (const [label, action] of [
       ["Rename", "rename"],

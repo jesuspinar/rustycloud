@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { FormError } from "@/components/AuthCard";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,12 +16,19 @@ interface PromptDialogProps {
   onClose: () => void;
 }
 
+/** Selects a file name without its extension, as file managers do. */
+function selectName(input: HTMLInputElement) {
+  const dot = input.value.lastIndexOf(".");
+  input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+}
+
 /** A small dialog asking for one value: a folder name, a new name or a destination. */
 export function PromptDialog({ title, description, label, initial, submitLabel, onSubmit, onClose }: PromptDialogProps) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -36,7 +43,17 @@ export function PromptDialog({ title, description, label, initial, submitLabel, 
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent
+        // Focus and select here rather than with autoFocus: in Firefox the input can be focused
+        // before its focus handler is attached, and the selection would then be lost.
+        onOpenAutoFocus={(e) => {
+          const input = inputRef.current;
+          if (!input) return;
+          e.preventDefault();
+          input.focus();
+          selectName(input);
+        }}
+      >
         <form className="grid gap-4" onSubmit={submit}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
@@ -44,17 +61,7 @@ export function PromptDialog({ title, description, label, initial, submitLabel, 
           </DialogHeader>
           <div className="grid gap-1.5">
             <Label htmlFor={id}>{label}</Label>
-            <Input
-              id={id}
-              autoFocus
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onFocus={(e) => {
-                // Select the name without its extension, as file managers do.
-                const dot = e.target.value.lastIndexOf(".");
-                e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length);
-              }}
-            />
+            <Input ref={inputRef} id={id} value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
           <FormError message={error} />
           <DialogFooter>
