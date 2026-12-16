@@ -164,3 +164,36 @@ describe("text editor (spec 006)", () => {
     expect(ratio(color(t, "--foreground", code), code)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+// Spec 007 FR-031, contract §5 "Accessibility": the colors offline editing adds, in both
+// appearances. Text needs 4.5:1; icons and the warning dot are graphics and need 3:1.
+describe("offline editing (spec 007)", () => {
+  const cases = Object.entries(THEMES).map(([theme, t]) => ({ theme, t }));
+  const color = (t: Map<string, string>, token: string, on: RGB = [1, 1, 1]) => over(oklch(t.get(token)!), on);
+
+  it.each(cases)("$theme: indicator text, and its warning dot, on the header", ({ t }) => {
+    const page = color(t, "--background");
+    expect(ratio(color(t, "--foreground", page), page)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(color(t, "--destructive", page), page)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(cases)("$theme: offline-copy banner and one-time notice on the muted strip", ({ t }) => {
+    const strip = color(t, "--muted", color(t, "--background"));
+    expect(ratio(color(t, "--muted-foreground", strip), strip)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(color(t, "--foreground", strip), strip)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(cases)("$theme: the pending mark on a plain, a hovered and a selected row", ({ t }) => {
+    const page = color(t, "--background");
+    const hovered = over({ ...oklch(t.get("--muted")!), alpha: 0.6 }, page);
+    const selected = color(t, "--accent", page);
+    for (const row of [page, hovered, selected]) expect(ratio(color(t, "--muted-foreground", row), row)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(cases)("$theme: conflict reasons and the attention prompt on popovers", ({ t }) => {
+    const popover = color(t, "--popover", color(t, "--background"));
+    expect(ratio(color(t, "--destructive", popover), popover)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(color(t, "--popover-foreground", popover), popover)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(color(t, "--muted-foreground", popover), popover)).toBeGreaterThanOrEqual(4.5);
+  });
+});

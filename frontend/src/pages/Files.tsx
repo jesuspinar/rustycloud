@@ -33,6 +33,12 @@ import { defaultNewName, hasEditableName, isEditable, newTextFileName } from "@/
 import { editorRoute, folderRoute, openTarget, viewerRoute } from "@/lib/routes";
 import { sourcesFromInput } from "@/lib/uploads";
 import { isViewable } from "@/lib/viewable";
+import { OfflineFiles } from "@/components/offline/OfflineFiles";
+import { useConnection, useOfflineAccount } from "@/offline/hooks";
+import { listAvailableOffline } from "@/offline/store";
+
+/** Why an action is unavailable while the server cannot be reached (spec 007 FR-024). */
+const OFFLINE = "You're offline";
 
 // The viewer (spec 004), with its image and PDF code, is only downloaded once a file is opened.
 const FileViewer = lazy(() => import("@/components/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
@@ -115,7 +121,11 @@ export function Files() {
   const location = useLocation();
   // Narrow screens get the list layout (data-model.md "Layout": derived, never stored).
   const narrow = useIsMobile();
-  const { refresh: refreshMe } = useAuth();
+  const { refresh: refreshMe, status: authStatus } = useAuth();
+  // Spec 007: offline, only files kept on this device can be opened (FR-022, FR-024).
+  const connection = useConnection();
+  const offline = authStatus === "offline" || connection === "offline";
+  const account = useOfflineAccount();
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -132,6 +142,8 @@ export function Files() {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
+    // Started offline: nothing that needs a session is requested (spec 007 FR-029).
+    if (authStatus === "offline") return;
     let cancelled = false;
     api
       .get<Listing | Entry>(`/tree/${encodePath(dir)}`)
@@ -154,7 +166,7 @@ export function Files() {
     return () => {
       cancelled = true;
     };
-  }, [dir, version]);
+  }, [dir, version, authStatus]);
 
   // A new folder starts with nothing selected (state adjusted while rendering, not in an effect).
   const [shownDir, setShownDir] = useState(dir);
@@ -242,6 +254,10 @@ export function Files() {
   }
 
   function onAction(action: FileAction, items: Entry[]) {
+    if (offline && action !== "open") {
+      setMessage(`${OFFLINE}. This needs a connection to the server.`);
+      return;
+    }
     switch (action) {
       case "open":
         if (items[0]) open(items[0]);
@@ -265,6 +281,10 @@ export function Files() {
   }
 
   function open(entry: Entry) {
+    if (offline && !isEditable(entry)) {
+      setMessage(`${OFFLINE}. Only text files kept on this device can be opened.`);
+      return;
+    }
     if (entry.kind === "folder") navigate(folderRoute(entry.path), { replace: selecting });
     // One history entry for the editor (spec 006 research R7, data-model.md "Editor route").
     else if (isEditable(entry)) navigate(editorRoute(dir, entry.name), { state: { editorFromList: true } });
@@ -287,13 +307,40 @@ export function Files() {
   // never used as a path (data-model.md "Editor route.edit"). A text file over the size limit
   // is still found, so the editor can say it is too large.
   const editName = target?.kind === "edit" ? target.name : null;
-  const editEntry = editName === null ? null : (entries.find((e) => e.name === editName && e.kind === "file" && hasEditableName(e.name)) ?? null);
+  // Offline with no listing, the name is only looked up among the files kept on this device for
+  // this folder, and is never used as a server path (spec 007 contract §5).
+  const localKey = offline && !listing && editName !== null && account !== null ? `${account}\n${joinPath(dir, editName)}` : null;
+  const [local, setLocal] = useState<{ key: string; entry: Entry | null } | null>(null);
+  useEffect(() => {
+    if (localKey === null) return;
+    const [acc, path] = localKey.split("\n");
+    let cancelled = false;
+    listAvailableOffline(acc).then(
+      (items) => {
+        const found = items.find((i) => i.path === path);
+        if (!cancelled) setLocal({ key: localKey, entry: found ? { name: found.name, path: found.path, kind: "file", size: 0, modified: "", etag: "" } : null });
+      },
+      () => !cancelled && setLocal({ key: localKey, entry: null }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [localKey]);
+  const localReady = localKey !== null && local?.key === localKey;
+  const editEntry =
+    editName === null
+      ? null
+      : listing
+        ? (entries.find((e) => e.name === editName && e.kind === "file" && hasEditableName(e.name)) ?? null)
+        : localReady
+          ? local.entry
+          : null;
   const editorFromList = (location.state as { editorFromList?: boolean } | null)?.editorFromList === true;
   // Once open, the editor stays mounted even if a later listing refresh fails, so unsaved text
   // is never dropped by a network error (state adjusted while rendering, not in an effect).
   const [editorFor, setEditorFor] = useState<string | null>(null);
   if (editName === null && editorFor !== null) setEditorFor(null);
-  else if (editName !== null && listing && editorFor !== editName) setEditorFor(editName);
+  else if (editName !== null && (listing || localReady) && editorFor !== editName) setEditorFor(editName);
 
   function closeEditor() {
     if (editorFromList) navigate(-1);
@@ -330,39 +377,44 @@ export function Files() {
           {!narrow && selection.length > 0 && (
             <>
               <span className="mr-1 text-xs text-muted-foreground">{selection.length} selected</span>
-              <Button variant="ghost" size="sm" onClick={() => download(selection)}>
+              <Button variant="ghost" size="sm" disabled={offline} title={offline ? OFFLINE : undefined} onClick={() => download(selection)}>
                 <Download aria-hidden /> {selection.length === 1 && selection[0].kind === "file" ? "Download" : "Download as ZIP"}
               </Button>
-              <Button variant="ghost" size="sm" disabled={selection.length !== 1} onClick={() => onAction("rename", selection)}>
+              <Button variant="ghost" size="sm" disabled={offline || selection.length !== 1} onClick={() => onAction("rename", selection)}>
                 <Pencil aria-hidden /> Rename
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => onAction("move", selection)}>
+              <Button variant="ghost" size="sm" disabled={offline} onClick={() => onAction("move", selection)}>
                 <FolderInput aria-hidden /> Move
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => onAction("copy", selection)}>
+              <Button variant="ghost" size="sm" disabled={offline} onClick={() => onAction("copy", selection)}>
                 <Copy aria-hidden /> Copy
               </Button>
-              <Button variant="destructive" size="sm" onClick={() => onAction("delete", selection)}>
+              <Button variant="destructive" size="sm" disabled={offline} onClick={() => onAction("delete", selection)}>
                 <Trash2 aria-hidden /> Delete
               </Button>
             </>
           )}
           {narrow && <SortMenu sort={sort} onChange={setSort} className="mr-auto size-11" />}
+          {offline && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {OFFLINE}
+            </span>
+          )}
           {narrow ? (
             <>
-              <Button variant="outline" size="icon" className="size-11" aria-label="New folder" onClick={() => setPrompt({ kind: "new-folder" })}>
+              <Button variant="outline" size="icon" className="size-11" aria-label="New folder" disabled={offline} onClick={() => setPrompt({ kind: "new-folder" })}>
                 <FolderPlus aria-hidden />
               </Button>
-              <Button variant="outline" size="icon" className="size-11" aria-label="New text file" onClick={() => setPrompt({ kind: "new-text-file" })}>
+              <Button variant="outline" size="icon" className="size-11" aria-label="New text file" disabled={offline} onClick={() => setPrompt({ kind: "new-text-file" })}>
                 <FilePlus aria-hidden />
               </Button>
             </>
           ) : (
             <>
-              <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-folder" })}>
+              <Button variant="outline" size="sm" disabled={offline} title={offline ? OFFLINE : undefined} onClick={() => setPrompt({ kind: "new-folder" })}>
                 <FolderPlus aria-hidden /> New folder
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setPrompt({ kind: "new-text-file" })}>
+              <Button variant="outline" size="sm" disabled={offline} title={offline ? OFFLINE : undefined} onClick={() => setPrompt({ kind: "new-text-file" })}>
                 <FilePlus aria-hidden /> New text file
               </Button>
             </>
@@ -370,11 +422,11 @@ export function Files() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               {narrow ? (
-                <Button size="icon" className="size-11" aria-label="Upload">
+                <Button size="icon" className="size-11" aria-label="Upload" disabled={offline}>
                   <Upload aria-hidden />
                 </Button>
               ) : (
-                <Button size="sm">
+                <Button size="sm" disabled={offline} title={offline ? OFFLINE : undefined}>
                   <Upload aria-hidden /> Upload <ChevronDown aria-hidden />
                 </Button>
               )}
@@ -386,7 +438,7 @@ export function Files() {
           </DropdownMenu>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className={narrow ? "size-11" : undefined} aria-label="More actions">
+              <Button variant="ghost" size="icon-sm" className={narrow ? "size-11" : undefined} aria-label="More actions" disabled={offline}>
                 <MoreHorizontal aria-hidden />
               </Button>
             </DropdownMenuTrigger>
@@ -430,7 +482,9 @@ export function Files() {
         </p>
       )}
 
-      {loadError ? (
+      {offline && !listing ? (
+        <OfflineFiles />
+      ) : loadError ? (
         <div role="alert" className="rounded-md border p-8 text-center text-sm text-muted-foreground">
           {loadError}{" "}
           <Button variant="link" onClick={() => navigate("/files")}>
@@ -438,7 +492,7 @@ export function Files() {
           </Button>
         </div>
       ) : (
-        <DropZone label={folderName} onFiles={(sources) => void uploads.add(sources)}>
+        <DropZone label={folderName} onFiles={(sources) => (offline ? setMessage(`${OFFLINE}. Uploads need a connection to the server.`) : void uploads.add(sources))}>
           {listing && narrow ? (
             <FileListNarrow ref={listRef} entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} />
           ) : listing ? (
@@ -486,6 +540,7 @@ export function Files() {
             name={editName}
             entry={editEntry}
             dir={dir}
+            offline={offline && !listing}
             onClose={closeEditor}
             onDownload={(entry) => download([entry])}
             onSaved={afterChange}

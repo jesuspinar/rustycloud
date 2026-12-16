@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { Download, ExternalLink, FileWarning, RotateCw, TriangleAlert, X } from "lucide-react";
+import { Download, ExternalLink, FileWarning, Info, RotateCw, TriangleAlert, X } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -18,6 +18,7 @@ const UNAVAILABLE: Record<Unavailable, string> = {
   gone: "This file is no longer available.",
   "too-large": "This file is too large to edit here (over 5 MB). Download it to edit it on your device.",
   failed: "The file couldn't be loaded.",
+  "not-offline": "This file isn't available offline.",
 };
 
 /** Shown in place of the text when the file cannot be edited (contract §4 "unavailable"). */
@@ -172,5 +173,137 @@ export function SaveErrorBanner({ reason, message, signInHref }: { reason: SaveE
     >
       {message}
     </EditorBanner>
+  );
+}
+
+/**
+ * Another tab saved this file on the device after this editor opened it (spec 007 FR-005,
+ * contract §5 "Editor statuses"). The text stays editable underneath.
+ */
+export function LocalConflictBanner({
+  online,
+  busy,
+  onSaveAsCopy,
+  onDownload,
+  onDiscardAndReload,
+}: {
+  online: boolean;
+  busy: boolean;
+  onSaveAsCopy: () => void;
+  onDownload: () => void;
+  onDiscardAndReload: () => void;
+}) {
+  const action = (label: string, onClick: () => void, variant: "default" | "outline" = "outline") => (
+    <Button size="sm" variant={variant} className="min-h-11 sm:min-h-8" disabled={busy} onClick={onClick}>
+      {label}
+    </Button>
+  );
+  return (
+    <EditorBanner
+      actions={
+        <>
+          {online && action("Save as copy", onSaveAsCopy, "default")}
+          {action("Download", onDownload)}
+          {action("Discard and reload", onDiscardAndReload)}
+        </>
+      }
+    >
+      This file was saved in another tab after you opened it.
+    </EditorBanner>
+  );
+}
+
+/** Shown once per account and device, at the first save kept on the device (spec 007 FR-008). */
+export function OfflineNotice({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div role="note" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted px-3 py-2 text-sm text-foreground">
+      <Info aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <p className="min-w-0 flex-1">
+        Your changes are saved in this browser only until they upload. Clearing this site&apos;s data, closing a private window, or (in Safari) not opening
+        rustycloud for a while removes them.
+      </p>
+      <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={onDismiss}>
+        Got it
+      </Button>
+    </div>
+  );
+}
+
+const PENDING_CONFLICT: Record<ConflictKind, (name: string) => string> = {
+  changed: (name) => `${name} was changed somewhere else after you saved your changes on this device. Your changes have not been uploaded.`,
+  deleted: (name) => `${name} was deleted or moved somewhere else. Your changes have not been uploaded.`,
+  "folder-gone": (name) => `The folder ${name} was in no longer exists. Your changes have not been uploaded.`,
+};
+
+/**
+ * A save kept on this device could not be uploaded because the stored file changed, vanished
+ * or lost its folder (spec 007 FR-014, FR-015, contract §5 "Conflict"). The choices act on the
+ * saved text; while there are newer unsaved edits, the person saves those first.
+ */
+export function PendingConflictBanner({
+  kind,
+  name,
+  busy,
+  dirty,
+  onSaveAsCopy,
+  onReplace,
+  onDownload,
+  onDiscard,
+}: {
+  kind: ConflictKind;
+  name: string;
+  busy: boolean;
+  dirty: boolean;
+  onSaveAsCopy: () => void;
+  onReplace: () => void;
+  onDownload: () => void;
+  onDiscard: () => void;
+}) {
+  const action = (label: string, onClick: () => void, variant: "default" | "outline" = "outline", needsSaved = false) => (
+    <Button size="sm" variant={variant} className="min-h-11 sm:min-h-8" disabled={busy || (needsSaved && dirty)} onClick={onClick}>
+      {label}
+    </Button>
+  );
+  return (
+    <EditorBanner
+      actions={
+        <>
+          {kind !== "folder-gone" && action("Save as copy", onSaveAsCopy, "default", true)}
+          {kind === "changed" && action("Replace", onReplace, "outline", true)}
+          {kind !== "changed" && action("Download", onDownload)}
+          {action("Discard", onDiscard)}
+        </>
+      }
+    >
+      {PENDING_CONFLICT[kind](name)}
+      {dirty && " Save your latest edits first to include them."}
+    </EditorBanner>
+  );
+}
+
+/** "Discard your changes?" for a save kept on this device (spec 007 contract §5). Keep has focus first. */
+export function ConfirmDiscardPending({ name, onKeep, onDiscard }: { name: string; onKeep: () => void; onDiscard: () => void }) {
+  const discarding = useRef(false);
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && !discarding.current && onKeep()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Discard your changes to {name}?</AlertDialogTitle>
+          <AlertDialogDescription>They have not been uploaded.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              discarding.current = true;
+              onDiscard();
+            }}
+          >
+            Discard
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

@@ -1,7 +1,11 @@
 import { Cloud, FolderOpen, LogOut, Settings, Shield, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/auth/AuthContext";
+import { ConflictPrompt } from "@/components/offline/ConflictPrompt";
+import { OfflineAnnouncer } from "@/components/offline/OfflineAnnouncer";
+import { PendingSheet } from "@/components/offline/PendingSheet";
+import { usePendingSaves } from "@/offline/hooks";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +25,9 @@ import {
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBackToClose } from "@/hooks/use-back-to-close";
+
+// Only needed when someone signs out with changes not uploaded (spec 007 FR-020).
+const SignOutDialog = lazy(() => import("@/components/offline/SignOutDialog").then((m) => ({ default: m.SignOutDialog })));
 
 /**
  * A menu entry. On a narrow screen, choosing it closes the menu sheet (FR-011). It navigates
@@ -63,6 +70,15 @@ function SheetBackButton() {
 export function AppLayout() {
   const { me, signOut } = useAuth();
   const navigate = useNavigate();
+  const pending = usePendingSaves();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+
+  async function doSignOut() {
+    setConfirmSignOut(false);
+    const { deferred } = await signOut();
+    navigate("/login", { state: deferred ? { signedOutOffline: true } : undefined });
+  }
   return (
     <TooltipProvider>
       {/* Exactly one viewport tall: page content scrolls inside, so file lists get a bounded
@@ -97,9 +113,10 @@ export function AppLayout() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={async () => {
-                  await signOut();
-                  navigate("/login");
+                onClick={() => {
+                  // Changes not uploaded yet would be removed: ask first (spec 007 FR-020).
+                  if (pending.length > 0) setConfirmSignOut(true);
+                  else void doSignOut();
                 }}
               >
                 <LogOut aria-hidden /> Sign out
@@ -110,10 +127,18 @@ export function AppLayout() {
         <SidebarInset className="min-h-0">
           <header className="flex h-12 items-center gap-2 border-b px-3">
             <SidebarTrigger />
+            <PendingSheet open={sheetOpen} onOpenChange={setSheetOpen} />
           </header>
           <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
             <Outlet />
           </div>
+          <ConflictPrompt onReview={() => setSheetOpen(true)} />
+          <OfflineAnnouncer />
+          {confirmSignOut && (
+            <Suspense fallback={null}>
+              <SignOutDialog pending={pending} onCancel={() => setConfirmSignOut(false)} onConfirm={() => void doSignOut()} />
+            </Suspense>
+          )}
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>

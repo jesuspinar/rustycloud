@@ -71,7 +71,8 @@ All settings: [contracts/cli-and-config.md](../specs/001-personal-cloud-mvp/cont
 
 > **No reverse proxy?** For a home network without HTTPS, set `listen = "0.0.0.0:8080"`,
 > remove `public_url` and `trusted_proxies`, and skip step 5. rustycloud works over plain HTTP,
-> but passwords then cross the network unencrypted, and it logs a warning saying so.
+> but passwords then cross the network unencrypted, and it logs a warning saying so. Opening
+> rustycloud without a connection also needs HTTPS (see "Offline use" in step 5).
 
 ## 3. Run it as a service
 
@@ -127,6 +128,11 @@ sudo systemctl reload caddy
 The [Caddyfile](examples/Caddyfile) forwards everything to `127.0.0.1:8080`, streams large
 transfers without buffering, and sets no upload size limit. Open `https://cloud.example.com`
 and sign in.
+
+**Offline use**: rustycloud can open and edit recently used text files without a connection
+only when it is reached over HTTPS (or on `localhost`), because browsers allow a site to keep
+itself available offline only there. Over plain HTTP, saves made while the server is
+unreachable are still kept and uploaded later while a rustycloud tab is open.
 
 Using nginx or another proxy instead? Forward all paths and methods (WebDAV uses `PROPFIND`,
 `MOVE`, `LOCK` and others), set `X-Forwarded-For` and `X-Forwarded-Proto`, remove the request

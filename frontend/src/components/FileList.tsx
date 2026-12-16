@@ -15,6 +15,8 @@ import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { isEditable } from "@/lib/editable";
 import { isViewable } from "@/lib/viewable";
+import { PendingMark } from "@/components/offline/PendingMark";
+import { usePendingSaves } from "@/offline/hooks";
 
 export type { SortKey } from "@/lib/file-sort";
 export type { FileAction } from "@/hooks/use-grid-selection";
@@ -66,6 +68,9 @@ function SortHeader({
  * multi-select with mouse and keyboard, and a context menu per row.
  */
 export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange, ref }: FileListProps) {
+  // Files with a save kept on this device (spec 007 FR-003).
+  const pending = usePendingSaves();
+  const pendingPaths = useMemo(() => new Set(pending.map((p) => p.path)), [pending]);
   const [ownSort, setOwnSort] = useState<SortState>(DEFAULT_SORT);
   const sort = sortProp ?? ownSort;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -171,6 +176,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                         <span className="truncate" title={entry.name}>
                           {entry.name}
                         </span>
+                        {entry.kind === "file" && pendingPaths.has(entry.path) && <PendingMark />}
                       </div>
                       <div role="gridcell" className="text-right tabular-nums text-muted-foreground">
                         {entry.kind === "folder" ? "—" : formatBytes(entry.size)}

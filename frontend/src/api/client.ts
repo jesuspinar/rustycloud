@@ -1,4 +1,7 @@
+import { reportFetchOutcome } from "@/offline/connection";
 import type { ErrorCode } from "./types";
+
+export { reportFetchOutcome };
 
 /** An error response from the API, with its stable machine-readable `code`. */
 export class ApiError extends Error {
@@ -47,6 +50,11 @@ export function holdUnauthorized(hold: boolean) {
 
 function unauthorized() {
   if (holds === 0) onUnauthorized();
+}
+
+/** Whether an open editor holds unsaved text (spec 007: a sign-out elsewhere must not drop it). */
+export function isUnauthorizedHeld(): boolean {
+  return holds > 0;
 }
 
 /** For requests made outside `api` (viewer downloads, the PDF reader) that got a 401. */
@@ -104,9 +112,12 @@ async function request<T>(method: string, path: string, body?: unknown, opts: Re
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  } catch {
+  } catch (err) {
+    reportFetchOutcome(err);
     throw new ApiError(0, "network", "Cannot reach the server.");
   }
+  // Every response tells whether the server can be reached (spec 007 research R5).
+  reportFetchOutcome(res);
   if (!res.ok) {
     const err = await errorFrom(res);
     if (res.status === 401 && !opts.allowUnauthorized) unauthorized();

@@ -298,6 +298,8 @@ preview control is offered.
   tests.
 - **FR-026**: Editing a file MUST NOT leave a copy in the device's downloads folder, and MUST NOT
   store the file's text anywhere other than the person's storage and the open page.
+  Amended by feature 007, FR-028: pending saves and offline copies may be kept in the
+  browser's storage.
 - **FR-027**: File contents MUST NOT be written to server logs.
 
 **Accessibility and devices**

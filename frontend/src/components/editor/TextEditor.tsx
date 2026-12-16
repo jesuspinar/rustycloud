@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Columns2, Download, Eye, Pencil, Save, X } from "lucide-react";
+import { CloudUpload, Columns2, Download, Eye, Pencil, Save, X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { Entry } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
@@ -11,8 +11,24 @@ import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisualViewportHeight } from "@/hooks/use-visual-viewport";
 import { cn } from "@/lib/utils";
 import { isMarkdown } from "@/lib/editable";
+import { formatRelative } from "@/lib/format";
 import { folderRoute } from "@/lib/routes";
-import { ConfirmDiscard, ConflictBanner, EditorUnavailable, SaveErrorBanner } from "./EditorMessage";
+import { downloadText } from "@/offline/download";
+import { env } from "@/offline/env";
+import { useConnection, usePendingSave, useRunPass } from "@/offline/hooks";
+import { PENDING_REASON } from "@/offline/reasons";
+import { getMeta, setMeta } from "@/offline/store";
+import { discardPending, downloadPending, replacePending, saveAsCopyPending } from "@/offline/resolve";
+import {
+  ConfirmDiscard,
+  ConfirmDiscardPending,
+  ConflictBanner,
+  EditorUnavailable,
+  LocalConflictBanner,
+  OfflineNotice,
+  PendingConflictBanner,
+  SaveErrorBanner,
+} from "./EditorMessage";
 
 export interface TextEditorProps {
   /** The requested file name (`?edit=`), shown even when the file is not available. */
@@ -30,6 +46,8 @@ export interface TextEditorProps {
    * (replacing the history entry) and reloads its listing (research R6).
    */
   onSwitchFile?: (name: string) => void;
+  /** Spec 007: the file is unknown because the page is offline, not because it is gone. */
+  offline?: boolean;
 }
 
 // The Markdown parser is only downloaded when Preview is first chosen (research R9).
@@ -57,12 +75,28 @@ function middleTruncate(name: string, max: number): string {
  * Back ask first when there are unsaved changes, and reloading or leaving the page shows the
  * browser's prompt (FR-009, FR-013).
  */
-export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onSwitchFile }: TextEditorProps) {
+export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onSwitchFile, offline = false }: TextEditorProps) {
   const narrow = useIsMobile();
   const height = useVisualViewportHeight();
-  const { me } = useAuth();
+  const { me, status: authStatus } = useAuth();
   const owner = me ? { id: me.id, username: me.username } : null;
-  const { state, doc, save, replace, saveAsCopy, discardAndReload } = useTextDocument({ entry, dir, owner, onSaved });
+  const connection = useConnection();
+  const runPass = useRunPass();
+  const dirtyRef = useRef(false);
+  const [notice, setNotice] = useState(false);
+  const noticeShown = useRef(false);
+  const { state, doc, save, replace, saveAsCopy, discardAndReload, account, commit, setState } = useTextDocument({
+    entry,
+    dir,
+    owner,
+    onSaved,
+    ready: authStatus !== "loading",
+    isDirty: () => dirtyRef.current,
+    onPendingUploaded: () => uploadedRef.current(),
+    onPending: () => runPass(),
+    missingReason: offline ? "not-offline" : "gone",
+  });
+  const pendingRecord = usePendingSave(doc?.source === "pending" ? doc.path : null);
 
   // The entry as first opened, so Download keeps working if the listing cannot be refreshed.
   const [firstEntry] = useState(entry);
@@ -71,12 +105,14 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
   const textRef = useRef<HTMLTextAreaElement>(null);
   const statusId = useId();
   const [dirty, setDirtyState] = useState(false);
-  const dirtyRef = useRef(false);
   const setDirty = useCallback((value: boolean) => {
     dirtyRef.current = value;
     setDirtyState(value);
   }, []);
   const [confirm, setConfirm] = useState<{ afterBack: boolean } | null>(null);
+  // A conflict choice for a pending save is in flight (spec 007 Story 2).
+  const [resolving, setResolving] = useState(false);
+  const [confirmPendingDiscard, setConfirmPendingDiscard] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const recheck = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -145,7 +181,7 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
 
   // A request is in flight: the text is read-only so a save never races edits (data-model.md
   // "Editor state").
-  const saving = state.status === "saving" || state.status === "saving-copy" || state.status === "checking";
+  const saving = state.status === "saving" || state.status === "saving-copy" || state.status === "checking" || resolving;
 
   function landed(text: string, message: string) {
     setDirty(textRef.current?.value !== text);
@@ -155,11 +191,98 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
     flash.current = setTimeout(() => setSavedFlash(false), SAVED_FLASH_MS);
   }
 
+  // A pending save of this text reached the server (spec 007 FR-012): "Saved", as after a save.
+  const uploadedRef = useRef(() => {});
+  useEffect(() => {
+    uploadedRef.current = () => {
+      setAnnouncement(`${name} uploaded`);
+      setSavedFlash(true);
+      if (flash.current) clearTimeout(flash.current);
+      flash.current = setTimeout(() => setSavedFlash(false), SAVED_FLASH_MS);
+    };
+  });
+
+  /** Kept on this device: say so, and once per account and device explain what that means (FR-008). */
+  async function keptOnDevice(text: string) {
+    setDirty(textRef.current?.value !== text);
+    setSavedFlash(false);
+    setAnnouncement("Saved on this device");
+    if (account === null || noticeShown.current) return;
+    const seen = await getMeta(`notice:${account}`).catch(() => true);
+    if (seen || noticeShown.current) return;
+    noticeShown.current = true;
+    setNotice(true);
+    void env().persistStorage();
+  }
+
+  function dismissNotice() {
+    setNotice(false);
+    if (account !== null) void setMeta(`notice:${account}`, true).catch(() => undefined);
+    textRef.current?.focus();
+  }
+
   async function onSave() {
     const el = textRef.current;
     if (!el || !dirtyRef.current || saving) return;
     const text = el.value;
-    if (await save(text)) landed(text, `Saved ${name}`);
+    const outcome = await save(text);
+    if (outcome === "saved") landed(text, `Saved ${name}`);
+    else if (outcome === "pending") await keptOnDevice(text);
+  }
+
+  // A pending save hit a conflict: say so once (spec 007 contract §5 "Accessibility").
+  const conflictKind = state.status === "pending-conflict" ? state.kind : null;
+  useEffect(() => {
+    // Announcing is the effect's purpose: the live region follows the editor's state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (conflictKind !== null) setAnnouncement(`${name} needs your attention`);
+  }, [conflictKind, name]);
+
+  /** Runs a conflict choice for this file's pending save (spec 007 FR-016). */
+  async function resolve<T>(action: (account: string, path: string) => Promise<T>): Promise<T | null> {
+    if (account === null || !doc || resolving) return null;
+    setResolving(true);
+    try {
+      return await action(account, doc.path);
+    } finally {
+      setResolving(false);
+    }
+  }
+
+  async function onPendingReplace() {
+    const r = await resolve(replacePending);
+    if (r && !r.ok && r.reason === "offline") setAnnouncement("You're offline. Try again when you're back online.");
+  }
+
+  async function onPendingSaveAsCopy() {
+    const text = doc?.baseline ?? "";
+    const r = await resolve(saveAsCopyPending);
+    if (!r || !r.ok || !doc) {
+      if (r && !r.ok && r.reason === "offline") setAnnouncement("You're offline. Try again when you're back online.");
+      return;
+    }
+    // The editor now edits the copy, as after spec 006's Save as copy.
+    commit({ ...doc, path: r.path, etag: r.etag, baseline: text, baseRevision: 0, source: "server" });
+    setState({ status: "ready" });
+    landed(text, `Saved as ${r.name}`);
+    history.leave(() => {
+      onSwitchFile?.(r.name);
+      history.rearm();
+    });
+  }
+
+  async function onPendingDiscard() {
+    setConfirmPendingDiscard(false);
+    await resolve(discardPending);
+    setDirty(false);
+    onDiscardAndReload();
+  }
+
+  /** Saves the editor's text to the device's downloads, encoded like a save (spec 007 contract §5). */
+  function onDownloadText() {
+    const el = textRef.current;
+    if (!el || !doc) return;
+    downloadText(name, el.value, doc.meta);
   }
 
   async function onReplace() {
@@ -236,10 +359,13 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
 
   const download = fileEntry ? () => onDownload(fileEntry) : undefined;
 
+  const pending = state.status === "pending" || state.status === "pending-conflict";
   let status: string | null = null;
   if (saving) status = "Saving…";
   else if (dirty) status = "Unsaved changes";
   else if (savedFlash) status = "Saved";
+  else if (pending) status = "Saved on this device";
+  const reason = pending && pendingRecord?.reason && pendingRecord.reason !== "offline" ? PENDING_REASON[pendingRecord.reason] : null;
 
   let body;
   if (state.status === "unavailable") {
@@ -253,6 +379,33 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
   } else {
     body = (
       <>
+        {doc.source === "copy" && (
+          <p role="status" className="shrink-0 border-b bg-muted px-3 py-1.5 text-xs text-muted-foreground">
+            Offline copy from {formatRelative(doc.copiedAt ?? Date.now())}. It may be out of date.
+          </p>
+        )}
+        {notice && <OfflineNotice onDismiss={dismissNotice} />}
+        {state.status === "pending-conflict" && (
+          <PendingConflictBanner
+            kind={state.kind}
+            name={name}
+            busy={saving}
+            dirty={dirty}
+            onSaveAsCopy={() => void onPendingSaveAsCopy()}
+            onReplace={() => void onPendingReplace()}
+            onDownload={() => void resolve(downloadPending)}
+            onDiscard={() => setConfirmPendingDiscard(true)}
+          />
+        )}
+        {state.status === "local-conflict" && (
+          <LocalConflictBanner
+            online={connection === "online"}
+            busy={saving}
+            onSaveAsCopy={() => void onSaveAsCopy()}
+            onDownload={onDownloadText}
+            onDiscardAndReload={onDiscardAndReload}
+          />
+        )}
         {state.status === "save-error" && <SaveErrorBanner reason={state.reason} message={state.message} signInHref={`/login?next=${encodeURIComponent(folderRoute(dir))}`} />}
         {state.status === "conflict" && (
           <ConflictBanner
@@ -318,8 +471,11 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
             </DialogPrimitive.Title>
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
               {status === "Unsaved changes" && <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden />}
-              <span id={statusId} className="truncate">
-                {status}
+              {status === "Saved on this device" && <CloudUpload className="size-3.5 shrink-0" aria-hidden />}
+              <span id={statusId} className="truncate" title={status === "Saved on this device" ? "Saved on this device. Will upload when online." : undefined}>
+                <span>{status}</span>
+                {status === "Saved on this device" && <span className="sr-only"> Will upload when online.</span>}
+                {status === "Saved on this device" && reason && <span> · {reason}</span>}
               </span>
             </span>
             {doc && markdown && state.status !== "unavailable" && (
@@ -350,6 +506,7 @@ export function TextEditor({ name, entry, dir, onClose, onDownload, onSaved, onS
             {announcement}
           </div>
           {confirm && <ConfirmDiscard name={name} onKeep={keepEditing} onDiscard={discard} />}
+          {confirmPendingDiscard && <ConfirmDiscardPending name={name} onKeep={() => setConfirmPendingDiscard(false)} onDiscard={() => void onPendingDiscard()} />}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

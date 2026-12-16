@@ -19,6 +19,8 @@ import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { isEditable } from "@/lib/editable";
 import { isViewable } from "@/lib/viewable";
+import { PendingMark } from "@/components/offline/PendingMark";
+import { usePendingSaves } from "@/offline/hooks";
 
 interface FileListNarrowProps {
   entries: Entry[];
@@ -52,6 +54,9 @@ function estimateRow(): number {
  * "Select" in an item's menu, starts it.
  */
 export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, onAction, sort, ref }: FileListNarrowProps) {
+  // Files with a save kept on this device (spec 007 FR-003).
+  const pending = usePendingSaves();
+  const pendingPaths = useMemo(() => new Set(pending.map((p) => p.path)), [pending]);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Only the row whose menu is open mounts a real menu, which keeps rows light while scrolling.
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -171,8 +176,9 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
                     )}
                     <Icon className={cn("size-6 shrink-0", entry.kind === "folder" ? "text-sky-600" : "text-muted-foreground")} aria-hidden />
                     <div className="min-w-0 flex-1">
-                      <div data-name className="truncate text-base" title={entry.name}>
-                        {entry.name}
+                      <div data-name className="flex min-w-0 items-center gap-1.5 text-base" title={entry.name}>
+                        <span className="truncate">{entry.name}</span>
+                        {entry.kind === "file" && pendingPaths.has(entry.path) && <PendingMark />}
                       </div>
                       <div className="truncate text-sm text-muted-foreground">{details}</div>
                     </div>

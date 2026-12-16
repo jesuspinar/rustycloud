@@ -1,8 +1,73 @@
 import { render } from "@testing-library/react";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { vi } from "vitest";
 import { AuthProvider } from "@/auth/AuthContext";
+import { resetChannel } from "@/offline/channel";
+import { resetConnection } from "@/offline/connection";
+import { closeDb } from "@/offline/db";
+import { setEnv, type LocksLike } from "@/offline/env";
+
+/** An in-process Web Locks stand-in: `ifAvailable` gets `null` while the lock is held, otherwise it waits. */
+function fakeLocks(): LocksLike {
+  const held = new Map<string, Promise<void>>();
+  return {
+    async request(name, options, callback) {
+      if (held.has(name) && options.ifAvailable) return callback(null);
+      while (held.has(name)) await held.get(name);
+      let release!: () => void;
+      held.set(name, new Promise<void>((r) => (release = r)));
+      try {
+        return await callback({ name });
+      } finally {
+        held.delete(name);
+        release();
+      }
+    },
+  };
+}
+
+/**
+ * Gives a test its own empty offline storage (spec 007 research R14): a fresh in-memory
+ * IndexedDB, no cross-tab channel (every consumer in the test shares the module's local
+ * delivery, which is how "two tabs" are simulated), optional Web Locks, a spy for
+ * `persistStorage`, and a fresh connection state. Call it in `beforeEach`.
+ */
+export function installOfflineEnv(options: { withLocks?: boolean; secure?: boolean } = {}) {
+  closeDb();
+  resetChannel();
+  resetConnection();
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const persist = vi.fn(async () => true);
+  const reload = vi.fn();
+  setEnv({
+    indexedDB,
+    createChannel: () => null,
+    locks: options.withLocks ? fakeLocks() : null,
+    persistStorage: persist,
+    isSecureContext: options.secure ?? true,
+    reload,
+    now: () => Date.now(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  });
+  return { indexedDB, persist, reload };
+}
+
+/** Sets `document.visibilityState` and fires `visibilitychange`. */
+export function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+/** Sets `navigator.onLine` and fires `online` / `offline` on `window`. */
+export function setNavigatorOnline(online: boolean) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
+  window.dispatchEvent(new Event(online ? "online" : "offline"));
+}
 
 type JsonReply = { status: number; body?: unknown };
 /** A binary reply, streamed in 64 KiB chunks so download progress can be observed. */

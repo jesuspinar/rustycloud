@@ -45,3 +45,14 @@ export function parseSize(text: string): number | null | undefined {
   const bytes = Math.round(Number(m[1]) * SIZE_UNITS[m[2] ?? "gb"]);
   return bytes >= 1 && Number.isSafeInteger(bytes) ? bytes : undefined;
 }
+
+/** "just now", "3 minutes ago", "1 hour ago", "2 days ago" (spec 007 contract §5 "Pending list"). */
+export function formatRelative(ms: number, now = Date.now()): string {
+  const minutes = Math.floor(Math.max(0, now - ms) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}

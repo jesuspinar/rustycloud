@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "@/auth/AuthContext";
 import { AppLayout } from "@/components/AppLayout";
+import { OnlineOnly } from "@/components/offline/OnlineOnly";
 import { Admin } from "@/pages/Admin";
 import { Files } from "@/pages/Files";
 import { Login } from "@/pages/Login";
@@ -47,13 +48,29 @@ export function App() {
       >
         <Route path="/" element={<Navigate to="/files" replace />} />
         <Route path="/files/*" element={<Files />} />
-        <Route path="/trash" element={<Trash />} />
-        <Route path="/settings" element={<Settings />} />
+        <Route
+          path="/trash"
+          element={
+            <OnlineOnly>
+              <Trash />
+            </OnlineOnly>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <OnlineOnly>
+              <Settings />
+            </OnlineOnly>
+          }
+        />
         <Route
           path="/admin"
           element={
             <RequireAdmin>
-              <Admin />
+              <OnlineOnly>
+                <Admin />
+              </OnlineOnly>
             </RequireAdmin>
           }
         />

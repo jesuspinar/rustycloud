@@ -73,3 +73,39 @@ fn file_response(path: &str, data: Vec<u8>, immutable: bool, method: &Method) ->
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     res
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::middleware::SPA_CSP;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    // Spec 007 contract §2: the offline shell's service worker is a build-root file. It must be
+    // served as JavaScript and revalidated on every load (`no-cache`), or browsers would keep an
+    // old worker and its old shell after an upgrade.
+    #[test]
+    fn service_worker_is_javascript_and_never_cached_as_is() {
+        let res = file_response(
+            "sw.js",
+            b"self.addEventListener".to_vec(),
+            false,
+            &Method::GET,
+        );
+        let h = res.headers();
+        assert_eq!(h[header::CONTENT_TYPE], "text/javascript");
+        assert_eq!(h[header::CACHE_CONTROL], "no-cache");
+    }
+
+    // Build-root files, the worker included, carry the app's security headers.
+    #[tokio::test]
+    async fn build_root_responses_carry_the_spa_csp() {
+        let app = axum::Router::new().fallback_service(service());
+        let res = app
+            .oneshot(Request::get("/sw.js").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], SPA_CSP);
+    }
+}

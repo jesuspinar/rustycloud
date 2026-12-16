@@ -19,7 +19,7 @@
         # Flakes only see files tracked by git, so node_modules/, dist/ and local data are
         # left out automatically.
         src = ./frontend;
-        npmDepsHash = "sha256-zQtcjKc/XtppJgnpZDG/SrsC90XzuIN+N1cNBzsF52g=";
+        npmDepsHash = "sha256-IBsEbKRMmwsA/5E93JlW9L/Sk57VBgchi+M2y2Chz8w=";
         nodejs = pkgs.nodejs_24;
         # `npm run build` (copy PDF.js data files, tsc -b, vite build) runs in the build phase;
         # only dist/ is kept.
