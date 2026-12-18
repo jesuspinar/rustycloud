@@ -25,7 +25,7 @@ allow = [
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
-# Our own crates are `publish = false` and carry no license field.
+# Our own crates are `publish = false` (MIT, see LICENSE), so cargo-deny does not check them.
 [licenses.private]
 ignore = true
 

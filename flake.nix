@@ -151,6 +151,7 @@
               "A small self-hosted file cloud: web UI and WebDAV in one binary";
             "org.opencontainers.image.version" = version;
             "org.opencontainers.image.source" = "https://github.com/jesuspinar/rustycloud";
+            "org.opencontainers.image.licenses" = "MIT";
             "org.opencontainers.image.revision" = self.rev or self.dirtyRev or "dirty";
           };
         };

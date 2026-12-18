@@ -253,3 +253,7 @@ Design documents for v1: [spec](specs/001-personal-cloud-mvp/spec.md) ·
 [validation walkthrough](specs/001-personal-cloud-mvp/quickstart.md). Later features (phone
 layout, dark mode, viewer, Docker, editor, offline edits) each have their own folder in
 [`specs/`](specs/).
+
+## License
+
+[MIT](LICENSE).

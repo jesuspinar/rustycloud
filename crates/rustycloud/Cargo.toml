@@ -4,6 +4,7 @@ description = "A small self-hosted file cloud: web UI and WebDAV in one binary"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [[bin]]
