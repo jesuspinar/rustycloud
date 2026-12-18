@@ -20,7 +20,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
     steps:
       # Actions are pinned to commits: this job can push images, so its code must not change
       # under it. The comment names the release each commit belongs to.

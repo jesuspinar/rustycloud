@@ -1,9 +1,17 @@
 {
   description = "rustycloud: a small self-hosted file cloud in one binary";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The official Rust release binaries, with the standard library prebuilt for the musl
+    # targets of the static release binaries (mkStaticServer).
+    fenix = {
+      url = "github:nix-community/fenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, fenix }:
     let
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" ];
@@ -32,8 +40,8 @@
       };
 
       # The server with the web UI embedded (rust-embed reads ../../frontend/dist at compile
-      # time in release builds). `rustPkgs` picks the target: native, or a static musl set.
-      mkServer = { rustPkgs, frontend }: rustPkgs.rustPlatform.buildRustPackage {
+      # time in release builds). `extra` overrides the build for the static binaries.
+      mkServer = { rustPlatform, frontend, extra ? { } }: rustPlatform.buildRustPackage ({
         pname = "rustycloud";
         inherit version;
         src = lib.fileset.toSource {
@@ -58,7 +66,47 @@
           mainProgram = "rustycloud";
           platforms = lib.platforms.linux;
         };
-      };
+      } // extra);
+
+      # Fully static release binaries (research R16) for a musl `target`, cross-built from any
+      # Linux machine. The Rust toolchain is the official release (fenix) with the target's
+      # standard library prebuilt, and cargo-zigbuild compiles C (the bundled SQLite) and links
+      # with Zig, so nothing but rustycloud itself is compiled: no cross gcc or rustc from source.
+      mkStaticServer = { pkgs, frontend, target }:
+        let
+          fenixPkgs = fenix.packages.${pkgs.stdenv.hostPlatform.system};
+          toolchain = fenixPkgs.combine [
+            fenixPkgs.stable.cargo
+            fenixPkgs.stable.rustc
+            fenixPkgs.targets.${target}.stable.rust-std
+          ];
+        in mkServer {
+          rustPlatform = pkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; };
+          inherit frontend;
+          extra = {
+            pname = "rustycloud-static-${target}";
+            nativeBuildInputs = [ pkgs.cargo-zigbuild pkgs.zig ];
+            # Rust targets for musl link statically by default. Symbols are stripped by the
+            # linker, because the build machine's strip may not read the target's ELF files.
+            CARGO_PROFILE_RELEASE_STRIP = "symbols";
+            dontStrip = true;
+            dontPatchELF = true;
+            buildPhase = ''
+              runHook preBuild
+              # Zig and cargo-zigbuild keep caches under $HOME, which the build sandbox lacks.
+              export HOME=$TMPDIR
+              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-cache
+              cargo zigbuild --release --frozen --target ${target} --package rustycloud
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 "''${CARGO_TARGET_DIR:-target}/${target}/release/rustycloud" \
+                $out/bin/rustycloud
+              runHook postInstall
+            '';
+          };
+        };
 
       # The container image (specs/005-docker-deployment, research R1-R3, R5, R7): nothing but the
       # static binary and an empty /data owned by the unprivileged user. No shell, no libc.
@@ -112,18 +160,18 @@
         let
           frontend = mkFrontend pkgs;
         in rec {
-          rustycloud = mkServer { rustPkgs = pkgs; inherit frontend; };
+          rustycloud = mkServer { inherit (pkgs) rustPlatform; inherit frontend; };
           rustycloud-web = frontend;
           default = rustycloud;
 
           # Fully static release binaries (research R16), cross-built from this machine.
-          x86_64-linux-musl = mkServer {
-            rustPkgs = pkgs.pkgsCross.musl64.pkgsStatic;
-            inherit frontend;
+          x86_64-linux-musl = mkStaticServer {
+            inherit pkgs frontend;
+            target = "x86_64-unknown-linux-musl";
           };
-          aarch64-linux-musl = mkServer {
-            rustPkgs = pkgs.pkgsCross.aarch64-multiplatform-musl.pkgsStatic;
-            inherit frontend;
+          aarch64-linux-musl = mkStaticServer {
+            inherit pkgs frontend;
+            target = "aarch64-unknown-linux-musl";
           };
 
           # Container images around the static binaries (docs/docker.md). `docker-image` is the
