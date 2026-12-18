@@ -225,9 +225,12 @@ scripts/litmus.sh                            # WebDAV conformance against a temp
 - **Binaries**: `nix build .#x86_64-linux-musl` and `nix build .#aarch64-linux-musl` each give one
   statically linked executable with the web UI inside, attached to the GitHub release.
   `nix build` alone builds for the current machine.
-- **Container images**: `scripts/release-image.sh <version>` in the dev shell builds both
-  architectures and publishes `ghcr.io/jesuspinar/rustycloud:<version>` and `:latest`. Run
-  `scripts/docker-smoke.sh` first, and log in once with `crane auth login ghcr.io`.
+- **Container images**: pushing a version tag (`git tag v0.1.0 && git push origin v0.1.0`)
+  runs `.github/workflows/release-image.yml`, which builds both architectures and publishes
+  `ghcr.io/jesuspinar/rustycloud:<version>` and `:latest` with the job's own short-lived token.
+  The tag must match the version in `Cargo.toml`. Run `scripts/docker-smoke.sh` first. The
+  workflow runs `scripts/release-image.sh <version>`, which also works locally from the dev
+  shell after `crane auth login ghcr.io --password-stdin`.
 
 ### Project layout
 

@@ -1,0 +1,48 @@
+# Publishes the container image to ghcr.io when a version tag (v0.1.0, v0.2.0-rc.1, ...) is pushed.
+# It runs scripts/release-image.sh, the same script as a local release, and logs in with the
+# job's short-lived GITHUB_TOKEN, so no personal access token is needed.
+name: Release image
+
+on:
+  push:
+    tags: ["v*"]
+
+# Only this job's token, and only what it needs: read the code, write packages.
+permissions:
+  contents: read
+  packages: write
+
+# Two pushes of the same tag never race each other.
+concurrency:
+  group: release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      # Actions are pinned to commits: this job can push images, so its code must not change
+      # under it. The comment names the release each commit belongs to.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A full clone, so the flake sees a normal git tree and stamps the image with the
+          # commit (org.opencontainers.image.revision).
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Log in to ghcr.io
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf %s "$GHCR_TOKEN" |
+            nix develop -c crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish
+        run: nix develop -c scripts/release-image.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Log out
+        if: always()
+        run: nix develop -c crane auth logout ghcr.io || true

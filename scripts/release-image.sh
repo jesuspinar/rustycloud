@@ -5,7 +5,9 @@
 #
 #   scripts/release-image.sh <version>
 #
-# Needs `crane auth login ghcr.io -u <github user> -p <token with write:packages>` once.
+# Normally run by .github/workflows/release-image.yml when a v<version> tag is pushed. To run
+# it locally, log in first without putting the token on the command line:
+#   crane auth login ghcr.io -u <github user> --password-stdin   (token with write:packages)
 # REGISTRY overrides the target repository, e.g. for a dry run against a local registry:
 #   crane registry serve --address localhost:5000 &
 #   REGISTRY=localhost:5000/rustycloud ALLOW_DIRTY=1 scripts/release-image.sh 0.1.0
