@@ -731,7 +731,7 @@ later.
   - `cargo deny check advisories`;
   - `(cd frontend && npm run lint && npm test && npm audit --omit=dev)`;
   - `nix build .#rustycloud`.
-- [ ] T075 Run quickstart §3–§10 by hand, including phones (SC-002, SC-011), the 1 GB device
+- [X] T075 Run quickstart §3–§10 by hand, including phones (SC-002, SC-011), the 1 GB device
   (SC-007) and the 10,000-file folder (SC-006). Record the results, with numbers and devices,
   in `specs/008-public-link-sharing/validation.md`.
 

@@ -103,7 +103,10 @@ Each item was checked against a fresh data directory:
 - **Expiry wording.** "Pick a date after today." is now "Pick today or a later date." A link that
   expires at the end of today is valid.
 
-## Pending (needs people or devices; T075 stays open)
+## Manual checks (T075): pass
+
+Reported passing by the project owner on 2026-12-19, after the checks above. They cover the
+items that need people or devices:
 
 - **SC-002**: 5 people who have never used rustycloud open a folder link on their phones and
   download a file, unaided.
@@ -114,5 +117,5 @@ Each item was checked against a fresh data directory:
 - **Clipboard and drag-and-drop in real browsers**:
   - the clipboard fallback over plain HTTP;
   - folder drag-and-drop on share pages in Chrome, Firefox and Safari.
-- **Caddy example**: `log_skip` was not run here (Caddy is not installed). It needs Caddy 2.8 or
-  newer.
+- **Caddy example**: `log_skip` (needs Caddy 2.8 or
+  newer).
