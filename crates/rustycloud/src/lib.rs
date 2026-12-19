@@ -45,7 +45,7 @@ pub fn app(state: AppState) -> Router {
                             tracing::info_span!(
                                 "request",
                                 method = %req.method(),
-                                path = %req.uri().path(),
+                                path = %http::middleware::redact_path(req.uri().path()),
                                 id = %id,
                             )
                         })

@@ -13,7 +13,8 @@ use crate::clock::format_rfc3339;
 use crate::storage::dirs::{FILES, TRASH, USERS_DIR};
 
 pub const FORMAT: &str = "rustycloud-export";
-pub const VERSION: u32 = 1;
+/// Version 2 adds `shares` per user (spec 008 FR-034).
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Serialize)]
 pub struct Export {
@@ -35,6 +36,20 @@ pub struct ExportedUser {
     pub password_hash: Option<String>,
     pub app_passwords: Vec<ExportedAppPassword>,
     pub trash: Vec<ExportedTrashEntry>,
+    pub shares: Vec<ExportedShare>,
+}
+
+/// A share link, without its secret or password (spec 008 FR-034).
+#[derive(Debug, Serialize)]
+pub struct ExportedShare {
+    pub path: String,
+    pub kind: String,
+    pub created_at: String,
+    pub expires_at: Option<String>,
+    pub has_password: bool,
+    pub allow_upload: bool,
+    pub last_opened_at: Option<String>,
+    pub unavailable_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +69,16 @@ pub struct ExportedTrashEntry {
 }
 
 type UserRow = (i64, String, String, String, bool, Option<i64>, String);
+type ExportedShareRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
 /// Reads all account, app-password and trash metadata in one read transaction, so the export
 /// is a consistent snapshot even while the server is running (SQLite WAL).
@@ -86,7 +111,41 @@ pub async fn export(
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
+        // Never the token, its hash or the password hash: only whether a password is set.
+        let shares: Vec<ExportedShareRow> = sqlx::query_as(
+            "SELECT path, kind, created_at, expires_at, password_hash IS NOT NULL, allow_upload, \
+             last_opened_at, unavailable_at FROM shares WHERE user_id = ? ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
         users.push(ExportedUser {
+            shares: shares
+                .into_iter()
+                .map(
+                    |(
+                        path,
+                        kind,
+                        created_at,
+                        expires_at,
+                        has_password,
+                        allow_upload,
+                        last_opened_at,
+                        unavailable_at,
+                    )| {
+                        ExportedShare {
+                            path,
+                            kind,
+                            created_at,
+                            expires_at,
+                            has_password,
+                            allow_upload,
+                            last_opened_at,
+                            unavailable_at,
+                        }
+                    },
+                )
+                .collect(),
             files_dir: format!("{USERS_DIR}/{username}/{FILES}"),
             password_hash: include_credentials.then_some(password_hash),
             app_passwords: app_passwords
@@ -168,7 +227,7 @@ mod tests {
         let out = export(&pool, false, now).await.unwrap();
         let json = serde_json::to_value(&out).unwrap();
         assert_eq!(json["format"], "rustycloud-export");
-        assert_eq!(json["version"], 1);
+        assert_eq!(json["version"], 2);
         let names: Vec<_> = out.users.iter().map(|u| u.username.as_str()).collect();
         assert_eq!(names, ["alice", "bob"]);
         assert_eq!(json["users"][1]["files_dir"], "users/bob/files");

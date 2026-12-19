@@ -205,7 +205,7 @@ fn the_schema_check_rejects_bad_exports() {
     let mut errors = Vec::new();
     let schema: Value = serde_json::from_str(SCHEMA).unwrap();
     let bad = json!({
-        "format": "rustycloud-export", "version": 2, "exported_at": "yesterday", "extra": 1,
+        "format": "rustycloud-export", "version": 3, "exported_at": "yesterday", "extra": 1,
         "users": [{"username": "Bad", "role": "root"}]
     });
     check(&schema, &schema, &bad, "", &mut errors);
@@ -251,6 +251,19 @@ async fn populated() -> (TestServer, String) {
     );
     let res = common::post_json(&server, &bob, "/delete", json!({"paths": ["/notes.txt"]})).await;
     assert_eq!(res.status(), StatusCode::OK);
+    // A share link with a password (spec 008 FR-034).
+    assert_eq!(
+        put(&server, &bob, "/Shared/a.txt", "a").await.status(),
+        StatusCode::CREATED
+    );
+    let res = common::post_json(
+        &server,
+        &bob,
+        "/shares",
+        json!({"path": "/Shared", "password": "SECRET-link-password", "allow_upload": true}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
     (server, secret)
 }
 
@@ -264,7 +277,7 @@ async fn export_matches_the_schema_and_omits_credentials() {
     assert_valid(&export);
 
     assert_eq!(export["format"], "rustycloud-export");
-    assert_eq!(export["version"], 1);
+    assert_eq!(export["version"], 2);
     let users = export["users"].as_array().unwrap();
     let names: Vec<_> = users
         .iter()
@@ -295,6 +308,29 @@ async fn export_matches_the_schema_and_omits_credentials() {
         "{} does not hold the item",
         stored.display()
     );
+
+    // Share links: their settings, never their secret or password (spec 008 FR-034).
+    let shares = bob["shares"].as_array().unwrap();
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares[0]["path"], "/Shared");
+    assert_eq!(shares[0]["kind"], "folder");
+    assert_eq!(shares[0]["has_password"], true);
+    assert_eq!(shares[0]["allow_upload"], true);
+    assert_eq!(shares[0]["expires_at"], Value::Null);
+    assert_eq!(users[0]["shares"], json!([]));
+    let (token, hash): (String, String) =
+        sqlx::query_as("SELECT token, hex(token_hash) FROM shares")
+            .fetch_one(&server.state.pool)
+            .await
+            .unwrap();
+    for leaked in [
+        token.as_str(),
+        hash.as_str(),
+        &hash.to_lowercase(),
+        "SECRET-link-password",
+    ] {
+        assert!(!text.contains(leaked), "a share secret was exported");
+    }
 
     // No credentials of any kind without --include-credentials.
     assert!(users.iter().all(|u| u.get("password_hash").is_none()));

@@ -77,7 +77,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             tables,
-            ["app_passwords", "sessions", "trash_entries", "users"]
+            [
+                "app_passwords",
+                "sessions",
+                "share_unlocks",
+                "shares",
+                "trash_entries",
+                "users"
+            ]
         );
         let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
             .fetch_one(&pool)
@@ -119,5 +126,115 @@ mod tests {
         .execute(&pool)
         .await;
         assert!(zero_quota.is_err());
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one row per CHECK constraint
+    async fn share_constraints_reject_bad_rows() {
+        let pool = open_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (username, password_hash, role, created_at, updated_at) \
+             VALUES ('alice', '$argon2id$x', 'user', 'now', 'now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let token = "a".repeat(43);
+        let insert =
+            |token: String, hash: Vec<u8>, path: &str, kind: &str, up: i64, pw: Option<&str>| {
+                let pool = pool.clone();
+                let (path, kind, pw) = (path.to_string(), kind.to_string(), pw.map(str::to_string));
+                async move {
+                    sqlx::query(
+                        "INSERT INTO shares (user_id, token, token_hash, path, kind, allow_upload, \
+                     password_hash, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, 'now')",
+                    )
+                    .bind(token)
+                    .bind(hash)
+                    .bind(path)
+                    .bind(kind)
+                    .bind(up)
+                    .bind(pw)
+                    .execute(&pool)
+                    .await
+                }
+            };
+        let h = |b: u8| vec![b; 32];
+        assert!(
+            insert(token.clone(), h(1), "/", "folder", 0, None)
+                .await
+                .is_err(),
+            "root"
+        );
+        assert!(
+            insert(token.clone(), h(1), "a", "folder", 0, None)
+                .await
+                .is_err(),
+            "relative"
+        );
+        assert!(
+            insert(token.clone(), h(1), "/a", "file", 1, None)
+                .await
+                .is_err(),
+            "upload on file"
+        );
+        assert!(
+            insert("a".repeat(42), h(1), "/a", "file", 0, None)
+                .await
+                .is_err(),
+            "short token"
+        );
+        assert!(
+            insert(token.clone(), vec![1; 31], "/a", "file", 0, None)
+                .await
+                .is_err(),
+            "hash len"
+        );
+        assert!(
+            insert(token.clone(), h(1), "/a", "dir", 0, None)
+                .await
+                .is_err(),
+            "kind"
+        );
+        assert!(
+            insert(token.clone(), h(1), "/a", "file", 0, Some("plain"))
+                .await
+                .is_err(),
+            "pw"
+        );
+        insert(
+            token.clone(),
+            h(1),
+            "/a",
+            "folder",
+            1,
+            Some("$argon2id$v=19$x"),
+        )
+        .await
+        .unwrap();
+        assert!(
+            insert(token, h(2), "/b", "file", 0, None).await.is_err(),
+            "unique token"
+        );
+        // Deleting the owner removes the link and its unlocks.
+        sqlx::query(
+            "INSERT INTO share_unlocks (token_hash, share_id, created_at, expires_at) \
+             VALUES (?, 1, 'now', 'later')",
+        )
+        .bind(h(9))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM users")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM shares) + (SELECT COUNT(*) FROM share_unlocks)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
     }
 }

@@ -90,7 +90,20 @@ pub async fn tree(State(state): State<AppState>, auth: AuthUser, uri: Uri) -> Ap
     let path = url_path(&auth, &uri, "/tree")?;
     let store = store(&state, &auth).await?;
     match ops::list(&store, &path).await {
-        Ok(listing) => Ok(Json(listing).into_response()),
+        Ok(mut listing) => {
+            // Which entries have an active share link (spec 008 FR-015).
+            let shared = rustycloud_core::shares::shared_children(
+                &state.pool,
+                auth.user.id,
+                &path,
+                state.clock.now(),
+            )
+            .await?;
+            for entry in &mut listing.entries {
+                entry.shared = Some(shared.contains(&entry.name));
+            }
+            Ok(Json(listing).into_response())
+        }
         Err(CoreError::WrongKind(_)) => Ok(Json(ops::stat(&store, &path).await?).into_response()),
         Err(e) => Err(e.into()),
     }
@@ -174,6 +187,16 @@ pub async fn download(
 ) -> ApiResult<Response> {
     let path = url_path(&auth, &uri, "/content")?;
     let store = store(&state, &auth).await?;
+    file_response(&store, &path, &headers).await
+}
+
+/// The download response for `path` in `store`: attachment, content headers, ETag and a single
+/// `Range`. Shared by owner downloads and share links (spec 008 research R2).
+pub async fn file_response(
+    store: &UserStore,
+    path: &UserPath,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
     let (d, p) = (Arc::clone(&store.dirs), path.clone());
     let (file, md) = blocking(move || {
         let f = d.files.open(p.to_rel_path()).map_err(|e| d.map_io(e, &p))?;
@@ -433,9 +456,24 @@ pub async fn archive(
     auth: AuthUser,
     RawQuery(query): RawQuery,
 ) -> ApiResult<Response> {
+    let (dir, names) = archive_query(query.as_deref())?;
+    let dir = dir.ok_or_else(|| ApiError::invalid_request("dir: name the folder to download"))?;
+    let dir = json_path(&auth, &dir)?;
+    for name in &names {
+        if let Err(e) = rustycloud_core::storage::path::validate_name(name) {
+            return Err(path_error(&auth, name, e));
+        }
+    }
+    let store = store(&state, &auth).await?;
+    let folder_name = dir.name().unwrap_or("files").to_string();
+    zip_response(&store, &dir, names, &folder_name).await
+}
+
+/// The `dir` and `name` values of an archive query string.
+pub fn archive_query(query: Option<&str>) -> ApiResult<(Option<String>, Vec<String>)> {
     let mut dir = None;
     let mut names = Vec::new();
-    for pair in query.as_deref().unwrap_or_default().split('&') {
+    for pair in query.unwrap_or_default().split('&') {
         let Some((key, value)) = pair.split_once('=') else {
             continue;
         };
@@ -447,20 +485,23 @@ pub async fn archive(
             _ => {}
         }
     }
-    let dir = dir.ok_or_else(|| ApiError::invalid_request("dir: name the folder to download"))?;
-    let dir = json_path(&auth, &dir)?;
-    for name in &names {
-        if let Err(e) = rustycloud_core::storage::path::validate_name(name) {
-            return Err(path_error(&auth, name, e));
-        }
-    }
+    Ok((dir, names))
+}
+
+/// A streamed ZIP of `names` in `dir` (the whole folder when empty), named after the one
+/// selected item or `folder_name`. Shared by owners and share links (spec 008).
+pub async fn zip_response(
+    store: &UserStore,
+    dir: &UserPath,
+    names: Vec<String>,
+    folder_name: &str,
+) -> ApiResult<Response> {
     let file_name = match names.as_slice() {
         [one] => format!("{one}.zip"),
-        _ => format!("{}.zip", dir.name().unwrap_or("files")),
+        _ => format!("{folder_name}.zip"),
     };
-    let store = store(&state, &auth).await?;
     let names = (!names.is_empty()).then_some(names);
-    let stream = archive::stream_zip(&store, &dir, names).await?;
+    let stream = archive::stream_zip(store, dir, names).await?;
     let mut headers = HeaderMap::new();
     content_headers(&mut headers);
     headers.insert(

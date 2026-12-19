@@ -41,6 +41,21 @@ pub enum Error {
     Interrupted,
     #[error("the last enabled administrator cannot be disabled, demoted or deleted")]
     LastAdmin,
+    /// A share link that is unknown, revoked, expired, unavailable, whose owner is disabled, or
+    /// while public links are off. One error for all of them (spec 008 FR-012).
+    #[error("this link is not available")]
+    LinkUnavailable,
+    /// The link has a password and this browser has not unlocked it.
+    #[error("this link is protected")]
+    LinkLocked,
+    #[error("wrong link password")]
+    WrongPassword,
+    /// Visitor upload on a file link or a folder link without uploads.
+    #[error("uploads are not allowed through this link")]
+    UploadsNotAllowed,
+    /// Creating a link while the operator turned public links off.
+    #[error("public links are turned off on this server")]
+    SharingDisabled,
     #[error("io error: {0}")]
     Io(io::Error),
     #[error("database error: {0}")]

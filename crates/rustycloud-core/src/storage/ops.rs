@@ -198,16 +198,29 @@ pub async fn move_item(
     if dest.displace {
         trash_locked(store, to, &guard).await?;
     }
-    let (d, f) = (Arc::clone(&dirs), from.clone());
+    // Share links follow the item (spec 008 FR-022, research R1): their paths are rewritten in
+    // a transaction that commits only if the rename succeeded.
+    let mut tx = store.pool.begin().await?;
+    crate::shares::rewrite_paths(&mut tx, store.user_id(), from, &dest.path).await?;
+    let (d, f, final_path) = (Arc::clone(&dirs), from.clone(), dest.path.clone());
     let entry = blocking(move || {
         d.files
-            .rename(f.to_rel_path(), &d.files, dest.path.to_rel_path())
-            .map_err(|e| d.map_io(e, &dest.path))?;
-        Ok(Entry::from_metadata(&dest.path, &d.stat(&dest.path)?))
+            .rename(f.to_rel_path(), &d.files, final_path.to_rel_path())
+            .map_err(|e| d.map_io(e, &final_path))?;
+        Ok(Entry::from_metadata(&final_path, &d.stat(&final_path)?))
     })
-    .await?;
-    drop(guard);
-    Ok(entry)
+    .await;
+    match entry {
+        Ok(entry) => {
+            tx.commit().await?;
+            drop(guard);
+            Ok(entry)
+        }
+        Err(e) => {
+            tx.rollback().await?;
+            Err(e)
+        }
+    }
 }
 
 /// A copy staged in `uploads/`, removed (with its quota reservation returned) unless it is

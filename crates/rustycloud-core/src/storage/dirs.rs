@@ -39,7 +39,8 @@ pub struct UserDirs {
     pub files: Dir,
     pub trash: Dir,
     pub uploads: Dir,
-    commit_lock: tokio::sync::Mutex<()>,
+    /// Shared with scoped views (`scoped`), so every write of this user takes the same lock.
+    commit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Storage {
@@ -189,7 +190,7 @@ fn open_user(users: &Dir, user_id: i64, username: &str) -> Result<UserDirs> {
         files: open(FILES)?,
         trash: open(TRASH)?,
         uploads: open(UPLOADS)?,
-        commit_lock: tokio::sync::Mutex::new(()),
+        commit_lock: Arc::new(tokio::sync::Mutex::new(())),
     })
 }
 
@@ -197,6 +198,27 @@ impl UserDirs {
     /// Takes this user's commit lock. Hold it only for a destination check and its rename.
     pub async fn commit_lock(&self) -> MutexGuard<'_, ()> {
         self.commit_lock.lock().await
+    }
+
+    /// A view of this user's storage whose `files` root is `folder` (spec 008 research R2).
+    ///
+    /// Every path given to the view is relative to `folder`, and cap-std resolves it beneath
+    /// that handle, so `..` and symlinks that leave the folder are refused by the kernel, even
+    /// when they point elsewhere in the user's own files. The view shares `uploads/`, `trash/`
+    /// and the commit lock with `self`. It is never cached; build it per request. Blocking.
+    pub fn scoped(&self, folder: &UserPath) -> Result<UserDirs> {
+        let files = self
+            .files
+            .open_dir(folder.to_rel_path())
+            .map_err(|e| self.map_io(e, folder))?;
+        Ok(UserDirs {
+            user_id: self.user_id,
+            username: self.username.clone(),
+            files,
+            trash: self.trash.try_clone()?,
+            uploads: self.uploads.try_clone()?,
+            commit_lock: Arc::clone(&self.commit_lock),
+        })
     }
 
     /// Records a refused escape attempt and returns `PathRejected`.
@@ -357,6 +379,51 @@ mod tests {
 
         let rejected = alice.map_io(err_for(&alice), &UserPath::parse("/x").unwrap());
         assert!(matches!(rejected, Error::PathRejected));
+    }
+
+    // Spec 008 research R2: a scoped view confines paths to the shared folder.
+    #[tokio::test]
+    async fn scoped_views_stay_inside_their_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let storage = Storage::open(data.path()).unwrap();
+        let alice = storage.user(1, "alice").await.unwrap();
+        let files = data.path().join("users/alice/files");
+        std::fs::create_dir_all(files.join("A/sub")).unwrap();
+        std::fs::create_dir_all(files.join("Secret")).unwrap();
+        std::fs::write(files.join("A/b.txt"), b"b").unwrap();
+        std::fs::write(files.join("Secret/x"), b"secret").unwrap();
+        std::os::unix::fs::symlink("b.txt", files.join("A/in")).unwrap();
+        std::os::unix::fs::symlink("../Secret", files.join("A/out")).unwrap();
+        std::os::unix::fs::symlink("/etc", files.join("A/abs")).unwrap();
+
+        let a = UserPath::parse("/A").unwrap();
+        let scoped = alice.scoped(&a).unwrap();
+        let p = |s: &str| UserPath::parse(s).unwrap();
+        assert!(scoped.stat(&p("/b.txt")).unwrap().is_file());
+        assert!(scoped.stat(&p("/in")).unwrap().is_file());
+        assert!(scoped.stat(&p("/sub")).unwrap().is_dir());
+        for escape in ["/out", "/abs", "/out/x", "/abs/passwd"] {
+            let err = scoped.stat(&p(escape)).unwrap_err();
+            assert!(
+                matches!(err, Error::PathRejected | Error::NotFound),
+                "{escape}: {err:?}"
+            );
+        }
+        assert!(scoped.files.open("../Secret/x").is_err());
+        // Paths are relative to the folder: `/Secret` does not exist inside `A`.
+        assert!(matches!(scoped.stat(&p("/Secret")), Err(Error::NotFound)));
+        // A file cannot be a scope, and a missing folder fails.
+        assert!(alice.scoped(&p("/A/b.txt")).is_err());
+        assert!(alice.scoped(&p("/missing")).is_err());
+
+        // One commit lock for the user, whichever view takes it.
+        let guard = scoped.commit_lock().await;
+        assert!(alice.commit_lock.try_lock().is_err());
+        drop(guard);
+        assert!(alice.commit_lock.try_lock().is_ok());
+        // `uploads/` is the user's.
+        scoped.uploads.write("probe.part", b"x").unwrap();
+        assert!(data.path().join("users/alice/uploads/probe.part").exists());
     }
 
     fn err_for(dirs: &UserDirs) -> io::Error {

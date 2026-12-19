@@ -6,3 +6,4 @@ pub mod dav;
 pub mod error;
 pub mod health;
 pub mod middleware;
+pub mod public;

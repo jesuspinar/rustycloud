@@ -197,3 +197,48 @@ describe("offline editing (spec 007)", () => {
     expect(ratio(color(t, "--muted-foreground", popover), popover)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+// Spec 008 SC-011: what sharing adds, in both appearances. The state badges and the "turned off"
+// banner use fixed Tailwind palette colors (read from the installed tailwindcss theme); the
+// Shared mark and the share page use the theme tokens.
+describe("sharing (spec 008)", () => {
+  const palette = readFileSync(path.join(import.meta.dirname, "../node_modules/tailwindcss/theme.css"), "utf8");
+  const tw = (name: string): RGBA => {
+    const m = palette.match(new RegExp(`--color-${name}:\\s*([^;]+);`));
+    if (!m) throw new Error(`no --color-${name} in tailwindcss/theme.css`);
+    return oklch(m[1].trim());
+  };
+  const solid = (c: RGBA): RGB => over(c, [1, 1, 1]);
+  const cases = Object.entries(THEMES).map(([theme, t]) => ({ theme, t }));
+  const color = (t: Map<string, string>, token: string, on: RGB = [1, 1, 1]) => over(oklch(t.get(token)!), on);
+
+  it.each([
+    ["Active badge, light", "emerald-900", "emerald-100"],
+    ["Active badge, dark", "emerald-100", "emerald-950"],
+    ["Expired / unavailable badge, light", "amber-900", "amber-100"],
+    ["Expired / unavailable badge, dark", "amber-100", "amber-950"],
+    ["sharing-off banner, light", "amber-950", "amber-50"],
+    ["sharing-off banner, dark", "amber-50", "amber-950"],
+  ])("%s", (_, fg, bg) => {
+    expect(ratio(solid(tw(fg)), solid(tw(bg)))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(cases)("$theme: plain badges and the Shared mark", ({ t }) => {
+    const page = color(t, "--background");
+    const muted = color(t, "--muted", page);
+    expect(ratio(color(t, "--muted-foreground", muted), muted)).toBeGreaterThanOrEqual(4.5);
+    // The Shared mark is an icon (3:1) on plain, hovered and selected rows.
+    const hovered = over({ ...oklch(t.get("--muted")!), alpha: 0.6 }, page);
+    const selected = color(t, "--accent", page);
+    for (const row of [page, hovered, selected]) expect(ratio(color(t, "--muted-foreground", row), row)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(cases)("$theme: share page states, messages and upload notes", ({ t }) => {
+    const page = color(t, "--background");
+    for (const token of ["--foreground", "--muted-foreground", "--destructive"]) {
+      expect(ratio(color(t, token, page), page)).toBeGreaterThanOrEqual(4.5);
+    }
+    const settings = over({ ...oklch(t.get("--muted")!), alpha: 0.5 }, page);
+    expect(ratio(color(t, "--muted-foreground", settings), settings)).toBeGreaterThanOrEqual(4.5);
+  });
+});

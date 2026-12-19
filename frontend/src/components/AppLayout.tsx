@@ -1,4 +1,4 @@
-import { Cloud, FolderOpen, LogOut, Settings, Shield, Trash2 } from "lucide-react";
+import { Cloud, FolderOpen, Link2, LogOut, Settings, Shield, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/auth/AuthContext";
@@ -95,6 +95,7 @@ export function AppLayout() {
               <SidebarGroupContent>
                 <SidebarMenu>
                   <NavItem to="/files" icon={<FolderOpen />}>Files</NavItem>
+                  <NavItem to="/shared" icon={<Link2 />}>Shared links</NavItem>
                   <NavItem to="/trash" icon={<Trash2 />}>Trash</NavItem>
                   <NavItem to="/settings" icon={<Settings />}>Settings</NavItem>
                   {me?.role === "admin" && <NavItem to="/admin" icon={<Shield />}>Users</NavItem>}

@@ -1145,6 +1145,636 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * All of the caller's links, newest first
+         * @description Each link's item is checked on disk. Missing items, or items of the other kind, are
+         *     marked unavailable before the list is returned (research R9).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description `false` when the operator turned public links off (Story 5). */
+                            sharing_enabled: boolean;
+                            shares: components["schemas"]["Share"][];
+                        };
+                    };
+                };
+                401: components["responses"]["Unauthenticated"];
+            };
+        };
+        put?: never;
+        /** Create a link for a file or folder in the caller's storage */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Must exist, must not be `/` (FR-001). */
+                        path: components["schemas"]["FilePath"];
+                        /** @description Optional. 10–256 characters, like account passwords. */
+                        password?: string;
+                        /**
+                         * Format: date-time
+                         * @description Optional, must be in the future. Absent or null means no expiry (FR-021).
+                         */
+                        expires_at?: string | null;
+                        /**
+                         * @description Folder links only (FR-025).
+                         * @default false
+                         */
+                        allow_upload?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The new link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Share"];
+                    };
+                };
+                400: components["responses"]["Invalid"];
+                401: components["responses"]["Unauthenticated"];
+                /** @description `sharing_disabled`: the operator turned public links off */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shares/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a link (effective on the next request) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthenticated"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a link's expiry, password or upload setting
+         * @description Fields that are absent are unchanged. `password: null` removes the password, and
+         *     `expires_at: null` removes the expiry. Setting, changing or removing the password ends
+         *     every unlock of this link (FR-019). Changes apply to the next request (Story 3
+         *     scenario 5, Story 4 scenario 7).
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password?: string | null;
+                        /** Format: date-time */
+                        expires_at?: string | null;
+                        allow_upload?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The updated link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Share"];
+                    };
+                };
+                400: components["responses"]["Invalid"];
+                401: components["responses"]["Unauthenticated"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        trace?: never;
+    };
+    "/public/s/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the link points to (the share page calls this first)
+         * @description Also records the last-opened time, at most once a minute (research R13).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link info */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareInfo"];
+                    };
+                };
+                401: components["responses"]["LinkLocked"];
+                404: components["responses"]["LinkUnavailable"];
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/s/{token}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enter a link's password */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Unlocked. Sets the unlock cookie (public-links.md §3). */
+                204: {
+                    headers: {
+                        "Set-Cookie": components["headers"]["ShareUnlockCookie"];
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description `wrong_password` (counted by the share throttle) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: components["responses"]["LinkUnavailable"];
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/s/{token}/tree/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+                /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+                path: components["parameters"]["SharePath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a folder inside a folder link
+         * @description Paths are relative to the shared folder (`/` is the shared folder). Entries have no
+         *     `shared` field. Symlinks that lead outside the shared folder are left out.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                    /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+                    path: components["parameters"]["SharePath"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Listing */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Listing"];
+                    };
+                };
+                401: components["responses"]["LinkLocked"];
+                403: components["responses"]["Forbidden"];
+                /** @description `link_unavailable`, or `not_found` for a missing path inside an active link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `invalid_destination`: the path is a file, or the link is a file link */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/s/{token}/content/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+                /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+                path: components["parameters"]["SharePath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a file (single byte Range supported)
+         * @description For a file link, `path` must be empty (the shared file). For a folder link, it is a
+         *     file inside the shared folder. Headers as for the owner's `GET /content/{path}`.
+         *     `HEAD` is answered too.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    Range?: string;
+                };
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                    /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+                    path: components["parameters"]["SharePath"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description File bytes (`Content-Disposition: attachment`, `nosniff`, `CSP: sandbox`, `ETag`) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Partial content */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["LinkLocked"];
+                403: components["responses"]["Forbidden"];
+                /** @description `link_unavailable` or `not_found` */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Range not satisfiable */
+                416: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        /**
+         * Upload a file into a folder link that allows uploads
+         * @description Always keeps both: if the name is taken, the first free `name (n).ext` is chosen at
+         *     commit, and nothing existing is changed (FR-027). `conflict`, `If-Match` and
+         *     `If-None-Match` are ignored. Missing parent folders are created. The upload counts
+         *     toward the owner's storage limit (FR-028).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                    /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+                    path: components["parameters"]["SharePath"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description Created. `name` and `path` are the final ones. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Entry"];
+                    };
+                };
+                400: components["responses"]["Invalid"];
+                401: components["responses"]["LinkLocked"];
+                /** @description `uploads_not_allowed`, `forbidden` (path not allowed) or `csrf_rejected` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: components["responses"]["LinkUnavailable"];
+                429: components["responses"]["RateLimited"];
+                507: components["responses"]["NoRoom"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/s/{token}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a folder (and parents) inside a folder link that allows uploads */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Relative to the shared folder. */
+                        path: components["schemas"]["FilePath"];
+                    };
+                };
+            };
+            responses: {
+                /** @description The folder already existed. Nothing was changed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Entry"];
+                    };
+                };
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Entry"];
+                    };
+                };
+                401: components["responses"]["LinkLocked"];
+                /** @description `uploads_not_allowed`, `forbidden` or `csrf_rejected` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: components["responses"]["LinkUnavailable"];
+                /** @description `already_exists`: a file has that name */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/s/{token}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The 43-character secret from `/s/<token>`. */
+                token: components["parameters"]["ShareToken"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a folder inside a folder link, or a selection in it, as one ZIP
+         * @description As the owner's `GET /archive`, with `dir` relative to the shared folder (default `/`).
+         *     The ZIP is named after the folder; for `/` that is the shared folder's name. Symlinks
+         *     that lead outside the shared folder are left out.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    dir?: string;
+                    name?: string[];
+                };
+                header?: never;
+                path: {
+                    /** @description The 43-character secret from `/s/<token>`. */
+                    token: components["parameters"]["ShareToken"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ZIP stream */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zip": string;
+                    };
+                };
+                401: components["responses"]["LinkLocked"];
+                /** @description `link_unavailable` or `not_found` */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `invalid_destination`: a file link, or `dir` is a file */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1166,6 +1796,8 @@ export interface components {
             /** Format: date-time */
             modified: string;
             etag: string;
+            /** @description Owner listings only: at least one active link on exactly this item (spec 008 FR-015). */
+            shared?: boolean;
         };
         Listing: {
             folder: components["schemas"]["Entry"];
@@ -1201,6 +1833,8 @@ export interface components {
             role: "admin" | "user";
             quota_bytes?: number | null;
             used_bytes: number;
+            /** @description Whether the operator allows public links (spec 008 research R14). */
+            public_links: boolean;
         };
         AdminUser: components["schemas"]["Me"] & {
             enabled: boolean;
@@ -1215,12 +1849,52 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string | null;
         };
+        Share: {
+            id: number;
+            /**
+             * @description `<public_url>/s/<token>` when `public_url` is configured, else `/s/<token>`, which
+             *     the web interface resolves against its own origin.
+             */
+            url: string;
+            path: components["schemas"]["FilePath"];
+            /** @description Last segment of `path` */
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "folder";
+            /** @enum {string} */
+            state: "active" | "expired" | "unavailable";
+            has_password: boolean;
+            allow_upload: boolean;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_opened_at?: string | null;
+        };
+        /**
+         * @description What a visitor may know about an active, unlocked link. It never contains the owner's
+         *     username or the item's location (FR-009).
+         */
+        ShareInfo: {
+            /** @description The shared item's current name */
+            name: string;
+            /** @enum {string} */
+            kind: "file" | "folder";
+            /** @description File links only */
+            size?: number;
+            /** Format: date-time */
+            modified: string;
+            /** @description File links only */
+            etag?: string;
+            allow_upload: boolean;
+        };
         Error: {
             /**
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "unauthenticated" | "forbidden" | "csrf_rejected" | "invalid_credentials" | "rate_limited" | "invalid_request" | "invalid_path" | "not_found" | "already_exists" | "invalid_destination" | "precondition_failed" | "quota_exceeded" | "insufficient_storage" | "last_admin" | "confirmation_mismatch" | "setup_token_invalid" | "setup_done" | "internal";
+            code: "unauthenticated" | "forbidden" | "csrf_rejected" | "invalid_credentials" | "rate_limited" | "invalid_request" | "invalid_path" | "not_found" | "already_exists" | "invalid_destination" | "precondition_failed" | "quota_exceeded" | "insufficient_storage" | "last_admin" | "confirmation_mismatch" | "setup_token_invalid" | "setup_done" | "link_unavailable" | "link_locked" | "wrong_password" | "uploads_not_allowed" | "no_room" | "sharing_disabled" | "internal";
             /** @description Human-readable */
             message: string;
         };
@@ -1280,15 +1954,58 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /**
+         * @description `link_unavailable`, identical for unknown, revoked, expired, unavailable,
+         *     disabled-owner and sharing-off links (FR-012). Counted by the share throttle.
+         */
+        LinkUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `link_locked`: the link has a password and this browser has not unlocked it. No item details. */
+        LinkLocked: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `no_room`: the owner's storage limit or the disk is full. The message is "This folder
+         *     has no room left." and never contains usage or limit (FR-028).
+         */
+        NoRoom: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description Percent-encoded path segments relative to the user's root (may be empty). */
         Path: string;
+        /** @description The 43-character secret from `/s/<token>`. */
+        ShareToken: string;
+        /** @description Percent-encoded path segments relative to the shared folder (may be empty). */
+        SharePath: string;
     };
     requestBodies: never;
     headers: {
         /** @description `rc_session=<token>; HttpOnly; SameSite=Lax; Path=/`, plus `Secure` when the request's `Origin` or `public_url` is https (research R6) */
         SessionCookie: string;
+        /**
+         * @description `rc_share=<value>; Path=/api/v1/public/s/<token>/; HttpOnly; SameSite=Strict`, plus
+         *     `Secure` under the same rule as the session cookie. No `Max-Age`; the server ends it
+         *     after 24 h (research R5).
+         */
+        ShareUnlockCookie: string;
     };
     pathItems: never;
 }

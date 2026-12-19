@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import type { Entry } from "@/api/types";
 
-export type FileAction = "open" | "download" | "rename" | "move" | "copy" | "delete";
+export type FileAction = "open" | "download" | "rename" | "move" | "copy" | "delete" | "share";
 export type SelectMode = "only" | "toggle" | "range";
 
 interface Options {

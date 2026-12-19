@@ -90,10 +90,12 @@ impl FailureLimiter {
     }
 }
 
-/// The two independent limiters (research R7).
+/// The independent limiters: web sign-in and WebDAV (research R7), and public share links
+/// (spec 008 research R6: unknown or inactive links and wrong link passwords).
 pub struct Throttles {
     pub web: FailureLimiter,
     pub dav: FailureLimiter,
+    pub share: FailureLimiter,
 }
 
 impl Default for Throttles {
@@ -101,6 +103,7 @@ impl Default for Throttles {
         Self {
             web: FailureLimiter::new(MAX_FAILURES, WINDOW),
             dav: FailureLimiter::new(MAX_FAILURES, WINDOW),
+            share: FailureLimiter::new(MAX_FAILURES, WINDOW),
         }
     }
 }
@@ -109,6 +112,7 @@ impl Throttles {
     pub fn prune(&self) {
         self.web.prune();
         self.dav.prune();
+        self.share.prune();
     }
 }
 
@@ -153,6 +157,14 @@ mod tests {
         }
         assert!(t.dav.check(a).is_err());
         assert!(t.web.check(a).is_ok());
+        assert!(t.share.check(a).is_ok());
+        let b = ip("198.51.100.8");
+        for _ in 0..10 {
+            t.share.record_failure(b);
+        }
+        assert!(t.share.check(b).is_err());
+        assert!(t.web.check(b).is_ok());
+        assert!(t.dav.check(b).is_ok());
     }
 
     #[test]

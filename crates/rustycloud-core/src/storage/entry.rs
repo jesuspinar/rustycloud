@@ -40,6 +40,10 @@ pub struct Entry {
     pub size: Option<u64>,
     pub modified: String,
     pub etag: String,
+    /// Owner listings only: at least one active share link on exactly this item (spec 008
+    /// data-model.md Entry.shared). Absent everywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<bool>,
 }
 
 impl Entry {
@@ -56,6 +60,7 @@ impl Entry {
                 .map(|t| format_system_time(t.into_std()))
                 .unwrap_or_default(),
             etag: etag(md),
+            shared: None,
         }
     }
 }

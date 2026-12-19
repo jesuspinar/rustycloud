@@ -128,6 +128,9 @@ pub async fn trash_locked(
 
     let id = Uuid::new_v4().to_string();
     let deleted_at = format_rfc3339(store.clock.now());
+    // The trash row, the end of the item's share links (spec 008 FR-023, research R1) and the
+    // rename are one unit: the transaction commits only if the rename succeeded.
+    let mut tx = store.pool.begin().await?;
     sqlx::query(
         "INSERT INTO trash_entries (id, user_id, original_path, kind, size_bytes, deleted_at) \
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -138,8 +141,9 @@ pub async fn trash_locked(
     .bind(kind.as_str())
     .bind(i64::try_from(size).unwrap_or(i64::MAX))
     .bind(&deleted_at)
-    .execute(&store.pool)
+    .execute(&mut *tx)
     .await?;
+    let removed = crate::shares::delete_under(&mut tx, store.user_id(), path).await?;
 
     let (d, p, folder, item) = (Arc::clone(&store.dirs), path.clone(), id.clone(), name);
     let moved = blocking(move || {
@@ -153,11 +157,12 @@ pub async fn trash_locked(
     })
     .await;
     if let Err(e) = moved {
-        sqlx::query("DELETE FROM trash_entries WHERE id = ?")
-            .bind(&id)
-            .execute(&store.pool)
-            .await?;
+        tx.rollback().await?;
         return Err(e);
+    }
+    tx.commit().await?;
+    for share in removed {
+        tracing::info!(id = share, reason = "trashed", "share removed");
     }
     get(&store.pool, store.user_id(), &id).await
 }

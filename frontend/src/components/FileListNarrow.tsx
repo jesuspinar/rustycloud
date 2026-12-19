@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { isEditable } from "@/lib/editable";
 import { isViewable } from "@/lib/viewable";
 import { PendingMark } from "@/components/offline/PendingMark";
+import { SharedMark } from "@/components/FileList";
 import { usePendingSaves } from "@/offline/hooks";
 
 interface FileListNarrowProps {
@@ -32,6 +33,8 @@ interface FileListNarrowProps {
   onAction: (action: FileAction, entries: Entry[]) => void;
   /** Owned by the page, shared with the wide table (data-model.md `SortState.key`, `SortState.dir`). */
   sort: SortState;
+  /** Offer "Share link…" (spec 008). */
+  canShare?: boolean;
   ref?: Ref<FileListHandle>;
 }
 
@@ -53,7 +56,7 @@ function estimateRow(): number {
  * then every row shows a checkbox and a tap toggles instead of opening. A long-press, or
  * "Select" in an item's menu, starts it.
  */
-export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, onAction, sort, ref }: FileListNarrowProps) {
+export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, onAction, sort, canShare = false, ref }: FileListNarrowProps) {
   // Files with a save kept on this device (spec 007 FR-003).
   const pending = usePendingSaves();
   const pendingPaths = useMemo(() => new Set(pending.map((p) => p.path)), [pending]);
@@ -179,6 +182,7 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
                       <div data-name className="flex min-w-0 items-center gap-1.5 text-base" title={entry.name}>
                         <span className="truncate">{entry.name}</span>
                         {entry.kind === "file" && pendingPaths.has(entry.path) && <PendingMark />}
+                        {entry.shared && <SharedMark />}
                       </div>
                       <div className="truncate text-sm text-muted-foreground">{details}</div>
                     </div>
@@ -191,6 +195,7 @@ export function FileListNarrow({ entries, selected, onSelectedChange, onOpen, on
                       onOpen={onOpen}
                       onSelect={() => addToSelection(entry.name)}
                       onAction={onAction}
+                      canShare={canShare}
                     />
                   </div>
                 </div>
@@ -211,13 +216,14 @@ interface ItemMenuProps {
   /** Adds this item to the selection: the long-press alternative for keyboards and screen readers. */
   onSelect: () => void;
   onAction: (action: FileAction, entries: Entry[]) => void;
+  canShare: boolean;
 }
 
 /**
  * Every action the desktop right-click menu offers, plus Select (contract §2). Actions apply to
  * this item only, also while other items are selected (data-model.md "Selection mode").
  */
-function ItemMenu({ entry, open, onOpenChange, onOpen, onSelect, onAction }: ItemMenuProps) {
+function ItemMenu({ entry, open, onOpenChange, onOpen, onSelect, onAction, canShare }: ItemMenuProps) {
   const button = (
     <Button variant="ghost" size="icon" className="size-11" aria-label={`Actions for ${entry.name}`} aria-haspopup="menu" onClick={open ? undefined : () => onOpenChange(true)}>
       <MoreVertical aria-hidden />
@@ -233,6 +239,7 @@ function ItemMenu({ entry, open, onOpenChange, onOpen, onSelect, onAction }: Ite
         <DropdownMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) || isEditable(entry) ? "Open" : "Download"}</DropdownMenuItem>
         {(isViewable(entry) || isEditable(entry)) && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download</DropdownMenuItem>}
         {entry.kind === "folder" && <DropdownMenuItem onSelect={() => onAction("download", [entry])}>Download as ZIP</DropdownMenuItem>}
+        {canShare && <DropdownMenuItem onSelect={() => onAction("share", [entry])}>Share link…</DropdownMenuItem>}
         <DropdownMenuItem onSelect={onSelect}>Select</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onAction("rename", [entry])}>Rename</DropdownMenuItem>

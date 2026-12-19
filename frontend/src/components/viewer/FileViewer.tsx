@@ -8,6 +8,7 @@ import { ImageCache, LARGE_IMAGE_BYTES } from "@/hooks/use-image-blob";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ZOOM_STEP, type ZoomControls, type ZoomState } from "@/hooks/use-pan-zoom";
 import { useSwipe } from "@/hooks/use-swipe";
+import { useContentSource } from "@/lib/content-source";
 import { cn } from "@/lib/utils";
 import { viewableKind } from "@/lib/viewable";
 import { MAX_PDF_SCALE, MIN_PDF_SCALE } from "@/lib/zoom";
@@ -74,7 +75,8 @@ export function FileViewer({ name, entry, sequence = [], onStep, onClose, onDown
   const imageControls = useRef<ZoomControls | null>(null);
 
   // One image cache for the whole session; everything is dropped when the viewer closes.
-  const [cache] = useState(() => new ImageCache());
+  const source = useContentSource();
+  const [cache] = useState(() => new ImageCache(source));
   useEffect(() => () => cache.clear(), [cache]);
 
   // Position in the folder (data-model.md "Folder sequence.index").

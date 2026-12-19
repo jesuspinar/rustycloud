@@ -198,7 +198,7 @@ export function renderAt(path: string, routePath: string, ui: ReactElement) {
   );
 }
 
-export const ME = { id: 1, username: "alice", role: "admin", quota_bytes: null, used_bytes: 0 };
+export const ME = { id: 1, username: "alice", role: "admin", quota_bytes: null, used_bytes: 0, public_links: true };
 
 type Viewport = "narrow" | "wide";
 const listeners = new Set<() => void>();

@@ -24,7 +24,7 @@ in, and keeps every file under `data/users/<name>/files/` exactly as you see it,
 stays usable without rustycloud.
 
 > [!NOTE]
-> Version 1 is about files only: no calendars, contacts, sharing links or plugins.
+> rustycloud is about files only: no calendars, contacts or plugins.
 
 ## Features
 
@@ -37,6 +37,9 @@ stays usable without rustycloud.
   copy, replace or reload. Line endings and encoding are kept.
 - **Edits survive a lost connection**: saving while the server is unreachable keeps the text in the
   browser and uploads it as soon as the server answers again.
+- **Public links**: share a file or folder with anyone, no account needed. Links can expire,
+  ask for a password, or let visitors upload into a folder (never change or delete). See and
+  revoke every link under **Shared links**; an operator can turn links off for the whole server.
 - **WebDAV**: GNOME Files, Dolphin, Finder, Windows Explorer, phone apps and rclone connect
   directly, each device with its own revocable app password.
 - **Phone layout, light and dark mode**: the interface adapts below 768 px and follows your

@@ -20,6 +20,9 @@ const RESET_PASSWORD: &str = "SECRET-admin-reset-pw-46";
 const GUESSED_TOKEN: &str = "SECRET-guessed-setup-token";
 const API_CONTENT: &str = "CONTENT-uploaded-through-the-api-7f3a";
 const DAV_CONTENT: &str = "CONTENT-uploaded-through-webdav-9c1e";
+const LINK_PASSWORD: &str = "SECRET-link-password-47";
+const NEW_LINK_PASSWORD: &str = "SECRET-new-link-password-48";
+const WRONG_LINK_PASSWORD: &str = "SECRET-wrong-link-pw-49";
 
 /// Every secret value the test handled, with a description for the failure message.
 #[derive(Default)]
@@ -165,6 +168,100 @@ async fn webdav(server: &TestServer, admin: &Client, secrets: &mut Secrets) {
     }
 }
 
+/// Spec 008 SC-008: share links. Creates, opens, downloads through and revokes links; every
+/// link secret goes into `secrets`.
+async fn share_links(server: &TestServer, admin: &Client, secrets: &mut Secrets) {
+    let res = put(server, admin, "/Shared/a.txt", API_CONTENT).await;
+    assert!(res.status().is_success());
+    let visitor = client();
+    let mut ids = Vec::new();
+    for path in ["/Shared", "/Shared/a.txt"] {
+        let res = post_json(server, admin, "/shares", json!({"path": path})).await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let share: Value = res.json().await.unwrap();
+        let url = share["url"].as_str().unwrap();
+        let token = url.rsplit_once("/s/").unwrap().1.to_string();
+        secrets.add("share link", url);
+        secrets.add("share token", &token);
+        ids.push(share["id"].as_i64().unwrap());
+        for tail in [
+            "",
+            "/tree/",
+            "/content/",
+            "/content/a.txt",
+            "/archive",
+            "/content/..%2f..%2fx",
+        ] {
+            visitor
+                .get(server.api(&format!("/public/s/{token}{tail}")))
+                .send()
+                .await
+                .unwrap();
+        }
+        // The share page itself.
+        visitor
+            .get(server.url(&format!("/s/{token}/sub")))
+            .send()
+            .await
+            .unwrap();
+    }
+    // A password-protected link: wrong and right passwords, the unlock cookie, a change.
+    let res = post_json(
+        server,
+        admin,
+        "/shares",
+        json!({"path": "/Shared", "password": LINK_PASSWORD}),
+    )
+    .await;
+    let locked: Value = res.json().await.unwrap();
+    let token = locked["url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("/s/")
+        .unwrap()
+        .1
+        .to_string();
+    secrets.add("share token", &token);
+    for password in [WRONG_LINK_PASSWORD, LINK_PASSWORD] {
+        let res = visitor
+            .post(server.api(&format!("/public/s/{token}/unlock")))
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .unwrap();
+        if let Some(cookie) = res.headers().get("set-cookie") {
+            let value = cookie.to_str().unwrap().split(';').next().unwrap();
+            secrets.add("unlock cookie", value.strip_prefix("rc_share=").unwrap());
+        }
+    }
+    visitor
+        .get(server.api(&format!("/public/s/{token}/tree/")))
+        .send()
+        .await
+        .unwrap();
+    let res = admin
+        .patch(server.api(&format!("/shares/{}", locked["id"])))
+        .json(&json!({ "password": NEW_LINK_PASSWORD }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    // Unknown links are logged without the guessed secret.
+    let guessed = "G".repeat(43);
+    secrets.add("guessed share token", &guessed);
+    visitor
+        .get(server.api(&format!("/public/s/{guessed}")))
+        .send()
+        .await
+        .unwrap();
+    let res = admin
+        .delete(server.api(&format!("/shares/{}", ids[0])))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
 #[tokio::test]
 async fn logs_never_contain_credentials_or_file_content() {
     let server = TestServer::start_logging_at(tracing::Level::TRACE, |_| {}).await;
@@ -179,6 +276,9 @@ async fn logs_never_contain_credentials_or_file_content() {
         ("guessed setup token", GUESSED_TOKEN),
         ("API file content", API_CONTENT),
         ("WebDAV file content", DAV_CONTENT),
+        ("link password", LINK_PASSWORD),
+        ("new link password", NEW_LINK_PASSWORD),
+        ("wrong link password", WRONG_LINK_PASSWORD),
     ] {
         secrets.add(what, value);
     }
@@ -187,10 +287,19 @@ async fn logs_never_contain_credentials_or_file_content() {
     account_passwords(&server, &admin, &mut secrets).await;
     api_transfers(&server, &admin).await;
     webdav(&server, &admin, &mut secrets).await;
+    share_links(&server, &admin, &mut secrets).await;
 
     let logs = server.logs();
     assert!(logs.contains("auth.failed"), "failures are logged: {logs}");
     assert!(logs.len() > 1000, "logs were captured: {logs}");
+    assert!(
+        logs.contains("/s/[link]"),
+        "share paths are logged redacted: {logs}"
+    );
+    assert!(
+        logs.contains("share revoked"),
+        "share events are logged: {logs}"
+    );
     let leaked: Vec<&str> = secrets
         .0
         .iter()

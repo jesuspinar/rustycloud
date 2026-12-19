@@ -162,6 +162,27 @@ impl AppState {
         })
     }
 
+    /// The store a visitor of `share` browses (spec 008 research R2): for a folder link, the
+    /// owner's store with its `files` handle opened on the shared folder, so the kernel confines
+    /// every path to it; for a file link, the owner's full store. `full` is the owner's store.
+    pub async fn share_store(
+        &self,
+        full: &UserStore,
+        share: &rustycloud_core::shares::Share,
+    ) -> rustycloud_core::Result<UserStore> {
+        if share.kind != rustycloud_core::storage::entry::Kind::Folder {
+            return Ok(full.clone());
+        }
+        // Count usage on the full handles first, so nothing ever rescans a scoped view.
+        full.usage.ensure(&full.dirs).await?;
+        let (d, p) = (Arc::clone(&full.dirs), share.path.clone());
+        let scoped = rustycloud_core::storage::dirs::blocking(move || d.scoped(&p)).await?;
+        Ok(UserStore {
+            dirs: Arc::new(scoped),
+            ..full.clone()
+        })
+    }
+
     /// The WebDAV lock manager of a user.
     pub fn dav_locks(&self, user_id: i64) -> Box<MemLs> {
         self.dav_locks

@@ -25,6 +25,8 @@ export interface PdfCallbacks {
   /** The document needs its password, or the last one was wrong (FR-015). */
   onPasswordRequest: (reason: "needed" | "incorrect", submit: (password: string) => void) => void;
   onError: (reason: ViewerFailure) => void;
+  /** A 401 while loading (spec 008: on share pages it must not redirect to sign-in). */
+  onUnauthorized?: () => void;
 }
 
 export interface PdfHandle {
@@ -119,7 +121,7 @@ export async function openPdf(url: string, container: HTMLElement, callbacks: Pd
       if (destroyed) return;
       const failure = failureOf(err);
       if (failure === "unauthorized") {
-        notifyUnauthorized();
+        (callbacks.onUnauthorized ?? notifyUnauthorized)();
         callbacks.onError("network");
       } else {
         callbacks.onError(failure);

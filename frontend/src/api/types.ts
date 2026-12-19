@@ -11,3 +11,7 @@ export type AppPassword = Schemas["AppPassword"];
 export type AppPasswordCreated = AppPassword & { secret: string };
 export type ErrorCode = Schemas["Error"]["code"];
 export type Conflict = "fail" | "replace" | "keep_both";
+export type Share = Schemas["Share"];
+export type ShareState = Share["state"];
+export type ShareInfo = Schemas["ShareInfo"];
+export type SharesList = { sharing_enabled: boolean; shares: Share[] };

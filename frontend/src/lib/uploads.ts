@@ -19,16 +19,31 @@ export interface UploadItem {
   loaded: number;
   total: number;
   error?: string;
+  /** Something the person should know about a finished upload, e.g. its new name (spec 008). */
+  note?: string;
+}
+
+/**
+ * The first free `name (n)` for a folder among `taken`. Folders have no extension, so the number
+ * goes at the end, as the server names files it keeps both of (data-model.md Entry.name).
+ */
+export function freeFolderName(name: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(name)) return name;
+  for (let n = 1; ; n++) {
+    const candidate = `${name} (${n})`;
+    if (!taken.has(candidate)) return candidate;
+  }
 }
 
 /**
  * Uploads one file with `PUT /content/{path}`. XMLHttpRequest instead of fetch, because only
- * XHR reports upload progress (research R9).
+ * XHR reports upload progress (research R9). `url` replaces the owner's address, for visitor
+ * uploads through a share link, which always keep both and take no `conflict` (spec 008).
  */
-export function putFile(path: string, file: File, conflict: Conflict, onProgress: (loaded: number, total: number) => void): Promise<Entry> {
+export function putFile(path: string, file: File, conflict: Conflict, onProgress: (loaded: number, total: number) => void, url?: string): Promise<Entry> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `${contentUrl(path)}?conflict=${conflict}`);
+    xhr.open("PUT", url ?? `${contentUrl(path)}?conflict=${conflict}`);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded, e.total);
@@ -69,6 +84,11 @@ export function uploadErrorMessage(err: unknown): string {
       return "Your session ended. Sign in again.";
     case "already_exists":
       return "An item with this name already exists.";
+    case "no_room":
+      // Visitors never see the owner's usage or limit (spec 008 FR-028).
+      return "This folder has no room left.";
+    case "uploads_not_allowed":
+      return "Uploads are no longer allowed through this link.";
     default:
       return err.message;
   }

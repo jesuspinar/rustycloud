@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, File, Folder } from "lucide-react";
+import { ArrowDown, ArrowUp, File, Folder, Link2 } from "lucide-react";
 import { useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
 import type { Entry } from "@/api/types";
 import {
@@ -21,6 +21,15 @@ import { usePendingSaves } from "@/offline/hooks";
 export type { SortKey } from "@/lib/file-sort";
 export type { FileAction } from "@/hooks/use-grid-selection";
 
+/** The mark of an item with an active share link (spec 008 FR-015). */
+export function SharedMark() {
+  return (
+    <span role="img" aria-label="Shared" title="Shared" className="inline-flex shrink-0 text-muted-foreground">
+      <Link2 className="size-3.5" aria-hidden />
+    </span>
+  );
+}
+
 interface FileListProps {
   entries: Entry[];
   /** Names of the selected entries. */
@@ -32,6 +41,8 @@ interface FileListProps {
   /** Sort order, when the parent owns it (kept across layout switches, FR-004). */
   sort?: SortState;
   onSortChange?: (sort: SortState) => void;
+  /** Offer "Share link…" (spec 008; off when the operator turned public links off). */
+  canShare?: boolean;
   ref?: Ref<FileListHandle>;
 }
 
@@ -67,7 +78,7 @@ function SortHeader({
  * The file list: virtualized rows (SC-004), sortable name/size/modified columns (FR-009),
  * multi-select with mouse and keyboard, and a context menu per row.
  */
-export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange, ref }: FileListProps) {
+export function FileList({ entries, selected, onSelectedChange, onOpen, onAction, sort: sortProp, onSortChange, canShare = false, ref }: FileListProps) {
   // Files with a save kept on this device (spec 007 FR-003).
   const pending = usePendingSaves();
   const pendingPaths = useMemo(() => new Set(pending.map((p) => p.path)), [pending]);
@@ -177,6 +188,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                           {entry.name}
                         </span>
                         {entry.kind === "file" && pendingPaths.has(entry.path) && <PendingMark />}
+                        {entry.shared && <SharedMark />}
                       </div>
                       <div role="gridcell" className="text-right tabular-nums text-muted-foreground">
                         {entry.kind === "folder" ? "—" : formatBytes(entry.size)}
@@ -190,6 +202,7 @@ export function FileList({ entries, selected, onSelectedChange, onOpen, onAction
                     <ContextMenuItem onSelect={() => onOpen(entry)}>{entry.kind === "folder" || isViewable(entry) || isEditable(entry) ? "Open" : "Download"}</ContextMenuItem>
                     {(isViewable(entry) || isEditable(entry)) && <ContextMenuItem onSelect={() => onAction("download", [entry])}>Download</ContextMenuItem>}
                     {entry.kind === "folder" && <ContextMenuItem onSelect={() => onAction("download", targetsFor(entry))}>Download as ZIP</ContextMenuItem>}
+                    {canShare && <ContextMenuItem onSelect={() => onAction("share", [entry])}>Share link…</ContextMenuItem>}
                     <ContextMenuSeparator />
                     <ContextMenuItem disabled={targetsFor(entry).length !== 1} onSelect={() => onAction("rename", [entry])}>
                       Rename

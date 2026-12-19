@@ -3,7 +3,7 @@ import { ApiError } from "@/api/client";
 import type { Conflict } from "@/api/types";
 import type { ConflictChoice } from "@/components/ConflictDialog";
 import { joinPath } from "@/lib/format";
-import { putFile, uploadErrorMessage, type UploadItem, type UploadSource } from "@/lib/uploads";
+import { freeFolderName, putFile, uploadErrorMessage, type UploadItem, type UploadSource } from "@/lib/uploads";
 
 export interface ConflictAnswer {
   choice: ConflictChoice;
@@ -19,6 +19,16 @@ interface UploadQueueOptions {
   askConflict: (name: string, remaining: number) => Promise<ConflictAnswer>;
   /** Called after a batch in which at least one file landed (to reload the listing). */
   onUploaded: () => void;
+  /**
+   * Visitor uploads through a share link (spec 008 Story 4): the server always keeps both, so
+   * nothing is asked; a dropped folder whose name is taken goes under `Name (1)`; and each file
+   * reports when it was saved under a new name.
+   */
+  visitor?: {
+    contentUrl: (path: string) => string;
+    /** Every name (files and folders) in the folder uploads go into. */
+    takenNames: ReadonlySet<string>;
+  };
 }
 
 interface Job {
@@ -44,6 +54,26 @@ export function useUploadQueue(options: UploadQueueOptions) {
   const update = useCallback((id: number, patch: Partial<UploadItem>) => {
     setItems((all) => all.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   }, []);
+
+  const runVisitorBatch = useCallback(
+    async (jobs: Job[], contentUrl: (path: string) => string) => {
+      let landed = false;
+      for (const job of jobs) {
+        update(job.id, { status: "uploading", loaded: 0 });
+        try {
+          const entry = await putFile(job.target, job.source.file, "keep_both", (loaded, total) => update(job.id, { loaded, total }), contentUrl(job.target));
+          const wanted = job.target.slice(job.target.lastIndexOf("/") + 1);
+          const note = entry.name && entry.name !== wanted ? `Saved as ${entry.name} because ${wanted} already exists.` : undefined;
+          update(job.id, { status: "done", loaded: job.source.file.size, note });
+          landed = true;
+        } catch (err) {
+          update(job.id, { status: "error", error: uploadErrorMessage(err) });
+        }
+      }
+      if (landed) optionsRef.current.onUploaded();
+    },
+    [update],
+  );
 
   const runBatch = useCallback(
     async (jobs: Job[]) => {
@@ -101,17 +131,34 @@ export function useUploadQueue(options: UploadQueueOptions) {
   /** Queues files for upload into the current folder. Resolves when they are all handled. */
   const add = useCallback(
     (sources: UploadSource[]) => {
-      const { dir } = optionsRef.current;
-      const jobs = sources.map((source) => ({ id: nextId.current++, source, target: joinPath(dir, source.relPath) }));
+      const { dir, visitor } = optionsRef.current;
+      // Visitors: each dropped top-level folder whose name is taken goes under a free name.
+      const renamed = new Map<string, string>();
+      if (visitor) {
+        const taken = new Set(visitor.takenNames);
+        for (const s of sources) {
+          const top = s.relPath.includes("/") ? s.relPath.slice(0, s.relPath.indexOf("/")) : null;
+          if (top !== null && !renamed.has(top)) {
+            const name = freeFolderName(top, taken);
+            renamed.set(top, name);
+            taken.add(name);
+          }
+        }
+      }
+      const relPathOf = (s: UploadSource) => {
+        const i = s.relPath.indexOf("/");
+        return i < 0 ? s.relPath : `${renamed.get(s.relPath.slice(0, i)) ?? s.relPath.slice(0, i)}${s.relPath.slice(i)}`;
+      };
+      const jobs = sources.map((source) => ({ id: nextId.current++, source, target: joinPath(dir, relPathOf(source)) }));
       setItems((all) => [
         ...all,
         ...jobs.map((j) => ({ id: j.id, name: j.source.relPath, status: "queued" as const, loaded: 0, total: j.source.file.size })),
       ]);
-      const run = chain.current.then(() => runBatch(jobs));
+      const run = chain.current.then(() => (visitor ? runVisitorBatch(jobs, visitor.contentUrl) : runBatch(jobs)));
       chain.current = run.catch(() => undefined);
       return run;
     },
-    [runBatch],
+    [runBatch, runVisitorBatch],
   );
 
   const clearFinished = useCallback(() => {

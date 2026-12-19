@@ -71,6 +71,7 @@ Sources, later overriding earlier:
 | `trusted_proxies` | list of IPs/CIDRs | `[]` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` are trusted. Set it behind a reverse proxy, or all clients share the proxy's IP for sign-in throttling (research R7). |
 | `log.level` | `error`…`trace` | `"info"` | Log verbosity (`RUST_LOG` syntax also accepted) |
 | `log.format` | `text` or `json` | `"text"` | Structured log output to stdout |
+| `sharing.public_links` | bool | `true` | Public share links (spec 008). When `false`, no links can be created and existing links stop working until it is turned back on; link settings are kept. |
 
 Example `rustycloud.toml`:
 
@@ -82,6 +83,9 @@ trusted_proxies = ["127.0.0.1"]
 
 [log]
 format = "json"
+
+[sharing]
+public_links = true
 ```
 
 There is deliberately **no** setting for telemetry, update checks or remote calls (FR-023):
@@ -93,4 +97,5 @@ rustycloud makes no outbound network connections.
 |---|---|---|
 | `GET /healthz` | public | `200 ok` when the DB is reachable, otherwise `503`. No version or user data. |
 | `GET /assets/*` | public | Embedded frontend bundle (contains no user data) |
+| `GET /s/*` | public | SPA `index.html` for share pages (spec 008), with `X-Robots-Tag: noindex, nofollow, noarchive`. Logged as `/s/[link]`. |
 | `GET /*` (other) | public | SPA `index.html`. The app redirects to `/login` when `/api/v1/me` returns 401. |

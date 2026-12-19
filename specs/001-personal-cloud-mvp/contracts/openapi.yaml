@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: rustycloud web API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     JSON API used by the rustycloud web interface. Third-party clients use WebDAV instead
     (see webdav.md).
@@ -27,6 +27,15 @@ tags:
   - name: files
   - name: trash
   - name: admin
+  - name: shares
+    description: The owner's share links (session required).
+  - name: public
+    description: |
+      What visitors use (no session). Every route runs the link gate first (research R4):
+      throttle → lookup → active → item → password. Every response carries
+      `X-Robots-Tag: noindex, nofollow, noarchive`, `Referrer-Policy: no-referrer` and
+      `Cache-Control: private, no-store`. Writes must pass the same-origin (CSRF) check like
+      every other API write.
 
 paths:
   /setup:
@@ -524,6 +533,301 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  # ───────────────────────── owner ─────────────────────────
+  /shares:
+    get:
+      tags: [shares]
+      summary: All of the caller's links, newest first
+      description: |
+        Each link's item is checked on disk. Missing items, or items of the other kind, are
+        marked unavailable before the list is returned (research R9).
+      responses:
+        "200":
+          description: Links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sharing_enabled, shares]
+                properties:
+                  sharing_enabled:
+                    type: boolean
+                    description: "`false` when the operator turned public links off (Story 5)."
+                  shares:
+                    type: array
+                    items: { $ref: "#/components/schemas/Share" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      tags: [shares]
+      summary: Create a link for a file or folder in the caller's storage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  $ref: "#/components/schemas/FilePath"
+                  description: Must exist, must not be `/` (FR-001).
+                password:
+                  type: string
+                  description: Optional. 10–256 characters, like account passwords.
+                expires_at:
+                  type: [string, "null"]
+                  format: date-time
+                  description: Optional, must be in the future. Absent or null means no expiry (FR-021).
+                allow_upload:
+                  type: boolean
+                  default: false
+                  description: Folder links only (FR-025).
+      responses:
+        "201":
+          description: The new link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`sharing_disabled`: the operator turned public links off"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /shares/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [shares]
+      summary: Change a link's expiry, password or upload setting
+      description: |
+        Fields that are absent are unchanged. `password: null` removes the password, and
+        `expires_at: null` removes the expiry. Setting, changing or removing the password ends
+        every unlock of this link (FR-019). Changes apply to the next request (Story 3
+        scenario 5, Story 4 scenario 7).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: [string, "null"] }
+                expires_at: { type: [string, "null"], format: date-time }
+                allow_upload: { type: boolean }
+      responses:
+        "200":
+          description: The updated link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [shares]
+      summary: Revoke a link (effective on the next request)
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────────────────── public ─────────────────────────
+  /public/s/{token}:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    get:
+      tags: [public]
+      security: []
+      summary: What the link points to (the share page calls this first)
+      description: Also records the last-opened time, at most once a minute (research R13).
+      responses:
+        "200":
+          description: Link info
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareInfo" }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "404": { $ref: "#/components/responses/LinkUnavailable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /public/s/{token}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    post:
+      tags: [public]
+      security: []
+      summary: Enter a link's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "204":
+          description: Unlocked. Sets the unlock cookie (public-links.md §3).
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/ShareUnlockCookie" }
+        "401":
+          description: "`wrong_password` (counted by the share throttle)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/LinkUnavailable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /public/s/{token}/tree/{path}:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+      - $ref: "#/components/parameters/SharePath"
+    get:
+      tags: [public]
+      security: []
+      summary: List a folder inside a folder link
+      description: |
+        Paths are relative to the shared folder (`/` is the shared folder). Entries have no
+        `shared` field. Symlinks that lead outside the shared folder are left out.
+      responses:
+        "200":
+          description: Listing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Listing" }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`link_unavailable`, or `not_found` for a missing path inside an active link"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`invalid_destination`: the path is a file, or the link is a file link"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /public/s/{token}/content/{path}:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+      - $ref: "#/components/parameters/SharePath"
+    get:
+      tags: [public]
+      security: []
+      summary: Download a file (single byte Range supported)
+      description: |
+        For a file link, `path` must be empty (the shared file). For a folder link, it is a
+        file inside the shared folder. Headers as for the owner's `GET /content/{path}`.
+        `HEAD` is answered too.
+      parameters:
+        - { name: Range, in: header, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: "File bytes (`Content-Disposition: attachment`, `nosniff`, `CSP: sandbox`, `ETag`)"
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "206": { description: Partial content }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "`link_unavailable` or `not_found`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "416": { description: Range not satisfiable }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [public]
+      security: []
+      summary: Upload a file into a folder link that allows uploads
+      description: |
+        Always keeps both: if the name is taken, the first free `name (n).ext` is chosen at
+        commit, and nothing existing is changed (FR-027). `conflict`, `If-Match` and
+        `If-None-Match` are ignored. Missing parent folders are created. The upload counts
+        toward the owner's storage limit (FR-028).
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "201":
+          description: Created. `name` and `path` are the final ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "403":
+          description: "`uploads_not_allowed`, `forbidden` (path not allowed) or `csrf_rejected`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/LinkUnavailable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "507": { $ref: "#/components/responses/NoRoom" }
+
+  /public/s/{token}/folders:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    post:
+      tags: [public]
+      security: []
+      summary: Create a folder (and parents) inside a folder link that allows uploads
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  $ref: "#/components/schemas/FilePath"
+                  description: Relative to the shared folder.
+      responses:
+        "200":
+          description: The folder already existed. Nothing was changed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } }
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "403":
+          description: "`uploads_not_allowed`, `forbidden` or `csrf_rejected`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/LinkUnavailable" }
+        "409":
+          description: "`already_exists`: a file has that name"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /public/s/{token}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    get:
+      tags: [public]
+      security: []
+      summary: Download a folder inside a folder link, or a selection in it, as one ZIP
+      description: |
+        As the owner's `GET /archive`, with `dir` relative to the shared folder (default `/`).
+        The ZIP is named after the folder; for `/` that is the shared folder's name. Symlinks
+        that lead outside the shared folder are left out.
+      parameters:
+        - { name: dir, in: query, required: false, schema: { type: string, default: "/" } }
+        - name: name
+          in: query
+          required: false
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: ZIP stream
+          content: { application/zip: { schema: { type: string, format: binary } } }
+        "401": { $ref: "#/components/responses/LinkLocked" }
+        "404":
+          description: "`link_unavailable` or `not_found`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`invalid_destination`: a file link, or `dir` is a file"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
 components:
   securitySchemes:
     session:
@@ -535,6 +839,12 @@ components:
     SessionCookie:
       description: "`rc_session=<token>; HttpOnly; SameSite=Lax; Path=/`, plus `Secure` when the request's `Origin` or `public_url` is https (research R6)"
       schema: { type: string }
+    ShareUnlockCookie:
+      description: |
+        `rc_share=<value>; Path=/api/v1/public/s/<token>; HttpOnly; SameSite=Strict`, plus
+        `Secure` under the same rule as the session cookie. No `Max-Age`; the server ends it
+        after 24 h (research R5).
+      schema: { type: string }
 
   parameters:
     Path:
@@ -544,6 +854,18 @@ components:
       description: Percent-encoded path segments relative to the user's root (may be empty).
       schema: { type: string }
 
+    ShareToken:
+      name: token
+      in: path
+      required: true
+      description: The 43-character secret from `/s/<token>`.
+      schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+    SharePath:
+      name: path
+      in: path
+      required: true
+      description: Percent-encoded path segments relative to the shared folder (may be empty).
+      schema: { type: string }
   schemas:
     Username:
       type: string
@@ -566,6 +888,9 @@ components:
         size: { type: integer, description: "Bytes; files only" }
         modified: { type: string, format: date-time }
         etag: { type: string }
+        shared:
+          type: boolean
+          description: "Owner listings only: at least one active link on exactly this item (spec 008 FR-015)."
     Listing:
       type: object
       required: [folder, entries]
@@ -598,13 +923,16 @@ components:
         expires_at: { type: string, format: date-time }
     Me:
       type: object
-      required: [id, username, role, used_bytes]
+      required: [id, username, role, used_bytes, public_links]
       properties:
         id: { type: integer }
         username: { $ref: "#/components/schemas/Username" }
         role: { type: string, enum: [admin, user] }
         quota_bytes: { type: [integer, "null"] }
         used_bytes: { type: integer }
+        public_links:
+          type: boolean
+          description: Whether the operator allows public links (spec 008 research R14).
     AdminUser:
       allOf:
         - $ref: "#/components/schemas/Me"
@@ -621,6 +949,39 @@ components:
         name: { type: string }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
+    Share:
+      type: object
+      required: [id, url, path, name, kind, state, has_password, allow_upload, created_at]
+      properties:
+        id: { type: integer }
+        url:
+          type: string
+          description: |
+            `<public_url>/s/<token>` when `public_url` is configured, else `/s/<token>`, which
+            the web interface resolves against its own origin.
+        path: { $ref: "#/components/schemas/FilePath" }
+        name: { type: string, description: Last segment of `path` }
+        kind: { type: string, enum: [file, folder] }
+        state: { type: string, enum: [active, expired, unavailable] }
+        has_password: { type: boolean }
+        allow_upload: { type: boolean }
+        expires_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        last_opened_at: { type: [string, "null"], format: date-time }
+
+    ShareInfo:
+      type: object
+      description: |
+        What a visitor may know about an active, unlocked link. It never contains the owner's
+        username or the item's location (FR-009).
+      required: [name, kind, modified, allow_upload]
+      properties:
+        name: { type: string, description: The shared item's current name }
+        kind: { type: string, enum: [file, folder] }
+        size: { type: integer, description: "File links only" }
+        modified: { type: string, format: date-time }
+        etag: { type: string, description: "File links only" }
+        allow_upload: { type: boolean }
     Error:
       type: object
       required: [code, message]
@@ -646,6 +1007,12 @@ components:
             - confirmation_mismatch
             - setup_token_invalid
             - setup_done
+            - link_unavailable
+            - link_locked
+            - wrong_password
+            - uploads_not_allowed
+            - no_room
+            - sharing_disabled
             - internal
         message: { type: string, description: Human-readable, safe to display }
 
@@ -667,4 +1034,17 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     QuotaExceeded:
       description: "`quota_exceeded`. The message states used and limit, e.g. \"9.8 GB of 10 GB used\"."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    LinkUnavailable:
+      description: |
+        `link_unavailable`, identical for unknown, revoked, expired, unavailable,
+        disabled-owner and sharing-off links (FR-012). Counted by the share throttle.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    LinkLocked:
+      description: "`link_locked`: the link has a password and this browser has not unlocked it. No item details."
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NoRoom:
+      description: |
+        `no_room`: the owner's storage limit or the disk is full. The message is "This folder
+        has no room left." and never contains usage or limit (FR-028).
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }

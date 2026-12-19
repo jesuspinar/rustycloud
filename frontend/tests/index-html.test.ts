@@ -30,3 +30,9 @@ describe("index.html (contract C3)", () => {
     expect(inline).toEqual([]);
   });
 });
+
+describe("index.html (spec 008 contract §2)", () => {
+  it("never sends the page address as a referrer", () => {
+    expect(doc.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+  });
+});

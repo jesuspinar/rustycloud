@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { contentUrl, notifyUnauthorized } from "@/api/client";
+import { OWNER_CONTENT, useContentSource, type ContentSource } from "@/lib/content-source";
 import type { Entry } from "@/api/types";
 import { viewableKind, viewableMime } from "@/lib/viewable";
 
@@ -39,6 +39,9 @@ function keyOf(entry: Entry): string {
  */
 export class ImageCache {
   private items = new Map<string, Item>();
+
+  /** `source`: where bytes come from (the owner's files, or a share link; spec 008). */
+  constructor(private readonly source: ContentSource = OWNER_CONTENT) {}
   private listeners = new Map<string, Set<() => void>>();
 
   /** The current state of `entry`'s download; `loading` before it starts. */
@@ -125,11 +128,11 @@ export class ImageCache {
     const { signal } = item.controller;
     let res: Response;
     try {
-      res = await fetch(contentUrl(entry.path), { credentials: "same-origin", signal });
+      res = await fetch(this.source.contentUrl(entry.path), { credentials: "same-origin", signal });
     } catch {
       return update({ status: "error", reason: "network" });
     }
-    if (res.status === 401) notifyUnauthorized();
+    if (res.status === 401) this.source.onUnauthorized();
     if (res.status === 404) return update({ status: "error", reason: "gone" });
     if (!res.ok) return update({ status: "error", reason: "network" });
 
@@ -165,7 +168,8 @@ export class ImageCache {
  * when none is given.
  */
 export function useImageBlob(entry: Entry, cache?: ImageCache): { load: ImageLoad; retry: () => void; release: () => void } {
-  const [own] = useState(() => (cache ? null : new ImageCache()));
+  const source = useContentSource();
+  const [own] = useState(() => (cache ? null : new ImageCache(source)));
   const store = cache ?? own!;
   useEffect(() => (own ? () => own.clear() : undefined), [own]);
 

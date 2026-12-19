@@ -237,3 +237,116 @@ pub fn content_headers(headers: &mut HeaderMap) {
         HeaderValue::from_static("sandbox"),
     );
 }
+
+// ── Share links (spec 008) ─────────────────────────────────────────────────────────────────
+
+/// The unlock cookie of a password-protected link (contract §3).
+pub const SHARE_COOKIE: &str = "rc_share";
+
+/// Prefixes after which a path segment is a link secret.
+const SECRET_PREFIXES: [&str; 2] = ["/api/v1/public/s/", "/s/"];
+
+/// The request path with any link secret replaced by `[link]`, for logs (research R11).
+pub fn redact_path(path: &str) -> std::borrow::Cow<'_, str> {
+    for prefix in SECRET_PREFIXES {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            let tail = rest.find('/').map_or("", |i| &rest[i..]);
+            return std::borrow::Cow::Owned(format!("{prefix}[link]{tail}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(path)
+}
+
+type PublicHeaderLayers = Stack<
+    SetResponseHeaderLayer<HeaderValue>,
+    Stack<
+        SetResponseHeaderLayer<HeaderValue>,
+        Stack<SetResponseHeaderLayer<HeaderValue>, Identity>,
+    >,
+>;
+
+/// `X-Robots-Tag`, as on every public share response and `/s/*` page (contract §2).
+pub const ROBOTS: &str = "noindex, nofollow, noarchive";
+
+/// Headers for every `/api/v1/public/*` response, errors included (contract §2, research R12).
+pub fn public_headers() -> ServiceBuilder<PublicHeaderLayers> {
+    let h = |name: HeaderName, value: &'static str| {
+        SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value))
+    };
+    ServiceBuilder::new()
+        .layer(h(HeaderName::from_static("x-robots-tag"), ROBOTS))
+        .layer(h(header::REFERRER_POLICY, "no-referrer"))
+        .layer(h(header::CACHE_CONTROL, "private, no-store"))
+}
+
+/// `Set-Cookie` for a link unlock (contract §3): scoped to the link's API path, `HttpOnly`,
+/// `SameSite=Strict`, `Secure` on HTTPS, and no `Max-Age`, so it ends with the browser session.
+pub fn share_cookie(value: &str, token: &str, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{SHARE_COOKIE}={value}; Path=/api/v1/public/s/{token}; HttpOnly; SameSite=Strict{secure}"
+    ))
+    .expect("unlock values and tokens are base64url")
+}
+
+/// The `rc_share` cookie value, if present.
+pub fn share_cookie_value(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SHARE_COOKIE)
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_secrets_are_redacted_from_paths() {
+        let t = "A".repeat(43);
+        assert_eq!(redact_path(&format!("/s/{t}")), "/s/[link]");
+        assert_eq!(redact_path(&format!("/s/{t}/Day%202")), "/s/[link]/Day%202");
+        assert_eq!(
+            redact_path(&format!("/api/v1/public/s/{t}/content/x")),
+            "/api/v1/public/s/[link]/content/x"
+        );
+        assert_eq!(redact_path("/s/not-a-token"), "/s/[link]");
+        assert_eq!(redact_path("/s/"), "/s/[link]");
+        for unchanged in [
+            "/files/s/abc",
+            "/api/v1/tree/s",
+            "/api/v1/shares",
+            "/",
+            "/sx/abc",
+        ] {
+            assert_eq!(redact_path(unchanged), unchanged);
+        }
+    }
+
+    #[test]
+    fn share_cookies_are_scoped_and_session_only() {
+        let c = share_cookie("v", "tok", false);
+        assert_eq!(
+            c,
+            "rc_share=v; Path=/api/v1/public/s/tok; HttpOnly; SameSite=Strict"
+        );
+        assert!(
+            share_cookie("v", "tok", true)
+                .to_str()
+                .unwrap()
+                .ends_with("; Secure")
+        );
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; rc_share=xyz; b=2"),
+        );
+        assert_eq!(share_cookie_value(&h).as_deref(), Some("xyz"));
+        assert_eq!(share_cookie_value(&HeaderMap::new()), None);
+    }
+}

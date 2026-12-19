@@ -28,6 +28,7 @@ function Row({ item }: { item: UploadItem }) {
       </div>
       {item.status === "uploading" && <Progress value={percent(item)} aria-label={item.name} />}
       {item.status === "error" && <p className="text-xs text-destructive">{item.error}</p>}
+      {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
     </li>
   );
 }

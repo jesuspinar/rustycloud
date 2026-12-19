@@ -148,6 +148,30 @@ body size limit (`client_max_body_size 0;` in nginx), and turn off request buffe
 
 Client-by-client notes are in the [README](../README.md#connect-a-webdav-client).
 
+### Public share links
+
+People can share a file or folder with anyone through a link (`https://cloud.example.com/s/…`).
+Anyone who has the link can open it without an account, so:
+
+- **Use HTTPS** (section 5). Over plain HTTP, anyone watching the network can read link
+  addresses and passwords.
+- **Reverse-proxy logs can contain the links.** rustycloud never writes a link's secret to its
+  own log (it logs `/s/[link]`), but a proxy's access log records request paths. The Caddy
+  example in section 5 writes no access log, and leaves `/s/*` and `/api/v1/public/s/*` out if
+  you turn one on. For other proxies, filter those paths the same way, or keep their access
+  log off.
+- **Turning links off.** Set this in `rustycloud.toml` (or
+  `RUSTYCLOUD_SHARING__PUBLIC_LINKS=false`) and restart:
+
+  ```toml
+  [sharing]
+  public_links = false
+  ```
+
+  Nobody can create links, and every existing link stops working until you turn it back on.
+  Link settings are kept, and owners can still see and revoke their links.
+- Disabling an account stops all of its links; deleting it deletes them.
+
 ## Day-to-day operations
 
 ### Where everything is

@@ -83,6 +83,16 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.")
     }
 
+    /// `507 no_room` for visitor uploads (spec 008 research R10): the owner's storage limit or
+    /// the disk is full. It never states usage or limit.
+    pub fn no_room() -> Self {
+        Self::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "no_room",
+            "This folder has no room left.",
+        )
+    }
+
     pub fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -145,6 +155,31 @@ impl From<CoreError> for ApiError {
                 StatusCode::CONFLICT,
                 "last_admin",
                 "The last enabled administrator cannot be disabled, demoted or deleted.",
+            ),
+            CoreError::LinkUnavailable => Self::new(
+                StatusCode::NOT_FOUND,
+                "link_unavailable",
+                "This link is not available.",
+            ),
+            CoreError::LinkLocked => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "link_locked",
+                "This link is protected. Enter its password.",
+            ),
+            CoreError::WrongPassword => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "wrong_password",
+                "That password is not right.",
+            ),
+            CoreError::UploadsNotAllowed => Self::new(
+                StatusCode::FORBIDDEN,
+                "uploads_not_allowed",
+                "Uploads are not allowed through this link.",
+            ),
+            CoreError::SharingDisabled => Self::new(
+                StatusCode::FORBIDDEN,
+                "sharing_disabled",
+                "Public links are turned off on this server.",
             ),
             CoreError::Io(_) | CoreError::Db(_) | CoreError::Internal(_) => {
                 tracing::error!(error = %err, "request failed");

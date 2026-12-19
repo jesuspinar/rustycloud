@@ -2,7 +2,7 @@ import { ChevronDown, Copy, Download, FilePlus, FolderInput, FolderPlus, MoreHor
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, archiveUrl, contentUrl, encodePath, errorFrom } from "@/api/client";
-import type { Conflict, Entry, Listing, TrashEntry } from "@/api/types";
+import type { Conflict, Entry, Listing, SharesList, TrashEntry } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { ConflictDialog, type ConflictChoice } from "@/components/ConflictDialog";
@@ -13,6 +13,17 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { SelectionBar } from "@/components/SelectionBar";
 import { SortMenu } from "@/components/SortMenu";
 import { UploadQueue } from "@/components/UploadQueue";
+import { ShareDialog } from "@/components/shares/ShareDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { LoadBoundary, LoadFailed } from "@/components/LoadBoundary";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +46,7 @@ import { defaultNewName, hasEditableName, isEditable, newTextFileName } from "@/
 import { editorRoute, folderRoute, openTarget, viewerRoute } from "@/lib/routes";
 import { sourcesFromInput } from "@/lib/uploads";
 import { isViewable } from "@/lib/viewable";
+import { activeLinksUnder } from "@/lib/shares";
 import { OfflineFiles } from "@/components/offline/OfflineFiles";
 import { useConnection, useOfflineAccount } from "@/offline/hooks";
 import { listAvailableOffline } from "@/offline/store";
@@ -123,11 +135,13 @@ export function Files() {
   const location = useLocation();
   // Narrow screens get the list layout (data-model.md "Layout": derived, never stored).
   const narrow = useIsMobile();
-  const { refresh: refreshMe, status: authStatus } = useAuth();
+  const { refresh: refreshMe, status: authStatus, me } = useAuth();
   // Spec 007: offline, only files kept on this device can be opened (FR-022, FR-024).
   const connection = useConnection();
   const offline = authStatus === "offline" || connection === "offline";
   const account = useOfflineAccount();
+  // Spec 008: "Share link…" unless the operator turned public links off (Story 5).
+  const canShare = me?.public_links === true && !offline;
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -138,6 +152,9 @@ export function Files() {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [conflict, setConflict] = useState<PendingConflict | null>(null);
   const [version, setVersion] = useState(0);
+  // Spec 008: the item whose links are shown, and a delete that would end links (FR-023).
+  const [shareFor, setShareFor] = useState<Entry | null>(null);
+  const [confirmTrash, setConfirmTrash] = useState<{ items: Entry[]; links: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
@@ -224,6 +241,22 @@ export function Files() {
     afterChange();
   }
 
+  /**
+   * Moving items to the trash ends their share links for good (spec 008 FR-023), so when active
+   * links are on or inside them, the person is told how many and asked first.
+   */
+  async function requestTrash(items: Entry[]) {
+    let links = 0;
+    try {
+      const list = await api.get<SharesList>("/shares");
+      links = activeLinksUnder(list.shares, items.map((e) => e.path));
+    } catch {
+      // The delete itself reports any problem.
+    }
+    if (links > 0) setConfirmTrash({ items, links });
+    else await trash(items);
+  }
+
   /** Moves or copies each item into `destination`, asking about name conflicts (FR-008). */
   async function transfer(op: "move" | "copy", items: Entry[], destination: string): Promise<string | null> {
     let forAll: ConflictChoice | null = null;
@@ -277,7 +310,10 @@ export function Files() {
         if (items.length > 0) setPrompt({ kind: "transfer", op: action, entries: items });
         break;
       case "delete":
-        void trash(items);
+        void requestTrash(items);
+        break;
+      case "share":
+        if (items.length === 1) setShareFor(items[0]);
         break;
     }
   }
@@ -496,7 +532,7 @@ export function Files() {
       ) : (
         <DropZone label={folderName} onFiles={(sources) => (offline ? setMessage(`${OFFLINE}. Uploads need a connection to the server.`) : void uploads.add(sources))}>
           {listing && narrow ? (
-            <FileListNarrow ref={listRef} entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} />
+            <FileListNarrow ref={listRef} entries={entries} selected={selected} onSelectedChange={setSelected} onOpen={open} onAction={onAction} sort={sort} canShare={canShare} />
           ) : listing ? (
             <FileList
               ref={listRef}
@@ -507,6 +543,7 @@ export function Files() {
               onAction={onAction}
               sort={sort}
               onSortChange={setSort}
+              canShare={canShare}
             />
           ) : (
             <p className="p-8 text-sm text-muted-foreground">Loading…</p>
@@ -558,6 +595,34 @@ export function Files() {
           </Suspense>
         </LoadBoundary>
       )}
+
+      {shareFor && <ShareDialog item={shareFor} onClose={() => setShareFor(null)} onChanged={reload} />}
+
+      <AlertDialog open={confirmTrash !== null} onOpenChange={(o) => !o && setConfirmTrash(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Move {confirmTrash?.items.length === 1 ? `“${confirmTrash.items[0].name}”` : `${confirmTrash?.items.length} items`} to the trash?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmTrash?.links === 1 ? "1 share link will" : `${confirmTrash?.links} share links will`} stop working and won't come back if you restore the{" "}
+              {confirmTrash?.items.length === 1 ? "item" : "items"}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmTrash) void trash(confirmTrash.items);
+                setConfirmTrash(null);
+              }}
+            >
+              Move to trash
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {conflict && (
         <ConflictDialog

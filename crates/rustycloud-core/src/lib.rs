@@ -10,6 +10,7 @@ pub mod db;
 pub mod error;
 pub mod export;
 pub mod quota;
+pub mod shares;
 pub mod storage;
 pub mod trash;
 pub mod users;

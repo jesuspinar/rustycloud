@@ -484,3 +484,70 @@ pub async fn me(server: &TestServer, client: &Client) -> Value {
         .await
         .unwrap()
 }
+
+// ── Share links (spec 008) ─────────────────────────────────────────────────────────────────
+
+/// Creates a link with `POST /shares` (`body` must contain `path`), expecting `201`.
+pub async fn create_share(server: &TestServer, client: &Client, body: Value) -> Value {
+    let res = client
+        .post(server.api("/shares"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "create share {body}: {}",
+        res.text().await.unwrap()
+    );
+    res.json().await.unwrap()
+}
+
+/// Shorthand: a link on `path` with no options.
+pub async fn share(server: &TestServer, client: &Client, path: &str) -> Value {
+    create_share(server, client, json!({ "path": path })).await
+}
+
+/// The secret part of a link's `url` (after `/s/`).
+pub fn token_of(share: &Value) -> String {
+    let url = share["url"].as_str().unwrap();
+    url.rsplit_once("/s/").unwrap().1.to_string()
+}
+
+/// `/api/v1/public/s/<token><tail>` on this server.
+pub fn public(server: &TestServer, token: &str, tail: &str) -> String {
+    server.api(&format!("/public/s/{token}{tail}"))
+}
+
+/// A visitor: its own cookie jar (for unlock cookies), no session.
+pub fn visitor() -> Client {
+    client()
+}
+
+/// A random, well-formed token that is no link.
+pub fn random_token() -> String {
+    rustycloud_core::auth::tokens::random_token()
+}
+
+/// `GET` a public link route.
+pub async fn visit(server: &TestServer, client: &Client, token: &str, tail: &str) -> Response {
+    client
+        .get(public(server, token, tail))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Headers and body of a response, without the ones that differ per request.
+pub async fn comparable(res: Response) -> (u16, Vec<(String, String)>, String) {
+    let status = res.status().as_u16();
+    let mut headers: Vec<(String, String)> = res
+        .headers()
+        .iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "date" | "x-request-id"))
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .collect();
+    headers.sort();
+    (status, headers, res.text().await.unwrap())
+}

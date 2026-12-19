@@ -21,3 +21,8 @@ trusted_proxies = ["127.0.0.1", "::1"]
 level = "info"
 # "text" reads well in `journalctl`; "json" suits log shippers.
 format = "text"
+
+[sharing]
+# Public share links. When false, no links can be created and existing links stop working
+# until it is turned back on. Link settings are kept. (RUSTYCLOUD_SHARING__PUBLIC_LINKS)
+public_links = true

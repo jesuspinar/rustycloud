@@ -2,7 +2,7 @@
 //! fall back to `index.html`.
 
 use axum::body::Body;
-use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 
@@ -23,10 +23,22 @@ pub fn service() -> axum::routing::MethodRouter {
 }
 
 async fn spa(method: Method, uri: Uri) -> Response {
+    let mut res = spa_response(&method, &uri);
+    // Share pages are never indexed (spec 008 contract §2).
+    if uri.path().starts_with("/s/") {
+        res.headers_mut().insert(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static(crate::http::middleware::ROBOTS),
+        );
+    }
+    res
+}
+
+fn spa_response(method: &Method, uri: &Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("assets/") {
         return match Assets::get(path) {
-            Some(file) => file_response(path, file.data.into_owned(), true, &method),
+            Some(file) => file_response(path, file.data.into_owned(), true, method),
             None => StatusCode::NOT_FOUND.into_response(),
         };
     }
@@ -37,10 +49,10 @@ async fn spa(method: Method, uri: Uri) -> Response {
         && !path.starts_with('.')
         && let Some(file) = Assets::get(path)
     {
-        return file_response(path, file.data.into_owned(), false, &method);
+        return file_response(path, file.data.into_owned(), false, method);
     }
     match Assets::get("index.html") {
-        Some(file) => file_response("index.html", file.data.into_owned(), false, &method),
+        Some(file) => file_response("index.html", file.data.into_owned(), false, method),
         None => (
             [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
             NOT_BUILT,
@@ -107,5 +119,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], SPA_CSP);
+    }
+
+    // Spec 008 contract §2: share pages ask search engines not to index them; other pages do not.
+    #[tokio::test]
+    async fn share_pages_are_not_indexed() {
+        let app = axum::Router::new().fallback_service(service());
+        let token = "A".repeat(43);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/s/{token}/Sub"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.headers()["x-robots-tag"],
+            "noindex, nofollow, noarchive"
+        );
+        assert_eq!(res.headers()[header::REFERRER_POLICY], "no-referrer");
+        let res = app
+            .oneshot(Request::get("/files").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(res.headers().get("x-robots-tag").is_none());
     }
 }

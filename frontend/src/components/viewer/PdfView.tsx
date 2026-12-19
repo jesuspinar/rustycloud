@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { contentUrl } from "@/api/client";
+import { useContentSource } from "@/lib/content-source";
 import type { Entry } from "@/api/types";
 import { ViewerLoading } from "./ImageView";
 import type { PdfHandle } from "./pdf-engine";
@@ -35,6 +35,7 @@ interface PdfViewProps {
  */
 export function PdfView({ entry, onDownload, onState, controlsRef }: PdfViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const source = useContentSource();
   const [status, setStatus] = useState<Status>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const onStateRef = useRef(onState);
@@ -56,7 +57,8 @@ export function PdfView({ entry, onDownload, onState, controlsRef }: PdfViewProp
     // The engine (and PDF.js with it) is downloaded only when a PDF is first opened.
     import("./pdf-engine")
       .then(({ openPdf }) =>
-        openPdf(contentUrl(entry.path), container, {
+        openPdf(source.contentUrl(entry.path), container, {
+          onUnauthorized: source.onUnauthorized,
           onReady: (pageCount) => {
             if (cancelled) return;
             setStatus({ kind: "ready" });
@@ -90,7 +92,7 @@ export function PdfView({ entry, onDownload, onState, controlsRef }: PdfViewProp
       if (controlsRef) controlsRef.current = null;
       container.replaceChildren();
     };
-  }, [entry.path, entry.etag, attempt, controlsRef]);
+  }, [entry.path, entry.etag, attempt, controlsRef, source]);
 
   function retry() {
     setStatus({ kind: "loading" });

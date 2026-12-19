@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rustycloud.invalid/schemas/export-v1.json",
-  "title": "rustycloud metadata export, version 1",
+  "$id": "https://rustycloud.invalid/schemas/export-v2.json",
+  "title": "rustycloud metadata export, version 2",
   "description": "Output of `rustycloud export` (FR-022). User files themselves are not included: they are plain files under <data_dir>/users/<username>/files/.",
   "type": "object",
   "required": ["format", "version", "exported_at", "users"],
   "additionalProperties": false,
   "properties": {
     "format": { "const": "rustycloud-export" },
-    "version": { "const": 1 },
+    "version": { "const": 2, "description": "Version 2 (spec 008) adds shares." },
     "exported_at": { "type": "string", "format": "date-time" },
     "users": {
       "type": "array",
@@ -18,7 +18,7 @@
   "$defs": {
     "user": {
       "type": "object",
-      "required": ["username", "role", "enabled", "quota_bytes", "created_at", "files_dir", "app_passwords", "trash"],
+      "required": ["username", "role", "enabled", "quota_bytes", "created_at", "files_dir", "app_passwords", "trash", "shares"],
       "additionalProperties": false,
       "properties": {
         "username": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$" },
@@ -62,6 +62,25 @@
                 "type": "string",
                 "description": "Location of the trashed item relative to data_dir, e.g. users/alice/trash/<uuid>"
               }
+            }
+          }
+        },
+        "shares": {
+          "type": "array",
+          "description": "Public share links (spec 008 FR-034). Their secrets and passwords are never exported.",
+          "items": {
+            "type": "object",
+            "required": ["path", "kind", "created_at", "expires_at", "has_password", "allow_upload", "last_opened_at", "unavailable_at"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "kind": { "enum": ["file", "folder"] },
+              "created_at": { "type": "string", "format": "date-time" },
+              "expires_at": { "type": ["string", "null"], "format": "date-time" },
+              "has_password": { "type": "boolean" },
+              "allow_upload": { "type": "boolean" },
+              "last_opened_at": { "type": ["string", "null"], "format": "date-time" },
+              "unavailable_at": { "type": ["string", "null"], "format": "date-time" }
             }
           }
         }

@@ -8,6 +8,7 @@ import { Files } from "@/pages/Files";
 import { Login } from "@/pages/Login";
 import { NotFound } from "@/pages/NotFound";
 import { Settings } from "@/pages/Settings";
+import { SharedLinks } from "@/pages/SharedLinks";
 import { Setup } from "@/pages/Setup";
 import { Trash } from "@/pages/Trash";
 
@@ -48,6 +49,14 @@ export function App() {
       >
         <Route path="/" element={<Navigate to="/files" replace />} />
         <Route path="/files/*" element={<Files />} />
+        <Route
+          path="/shared"
+          element={
+            <OnlineOnly>
+              <SharedLinks />
+            </OnlineOnly>
+          }
+        />
         <Route
           path="/trash"
           element={

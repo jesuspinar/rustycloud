@@ -21,6 +21,7 @@ pub mod files;
 pub mod me;
 pub mod session;
 pub mod setup;
+pub mod shares;
 pub mod trash;
 
 pub fn router(state: &AppState) -> Router<AppState> {
@@ -57,15 +58,27 @@ pub fn router(state: &AppState) -> Router<AppState> {
             axum::routing::patch(admin::update).delete(admin::delete),
         )
         .route("/admin/users/{id}/password", post(admin::reset_password))
+        .route("/shares", get(shares::list).post(shares::create))
+        .route(
+            "/shares/{id}",
+            axum::routing::patch(shares::update).delete(shares::revoke),
+        )
         .fallback(async || ApiError::not_found())
         .layer(from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
-    Router::new()
+    let session_api = Router::new()
         .route("/setup", get(setup::status).post(setup::create_admin))
         .route("/session", post(session::login).delete(session::logout))
         .fallback_service(protected)
-        .layer(csrf(state))
+        .layer(csrf(state));
+
+    // Public share links (spec 008 research R4): outside `require_auth`. They get the same CSRF
+    // check through `public::public_csrf`, which never shows the check the link secret
+    // (tower-http logs every request path it checks).
+    Router::new()
+        .nest("/public/s/{token}", crate::http::public::router(state))
+        .merge(session_api)
 }
 
 /// The `Me` schema.
@@ -76,6 +89,8 @@ pub struct Me {
     pub role: &'static str,
     pub quota_bytes: Option<i64>,
     pub used_bytes: u64,
+    /// Whether the operator allows public share links (spec 008 research R14).
+    pub public_links: bool,
 }
 
 impl Me {
@@ -88,6 +103,7 @@ impl Me {
             role: user.role.as_str(),
             quota_bytes: user.quota_bytes,
             used_bytes,
+            public_links: state.config.sharing.public_links,
         })
     }
 }

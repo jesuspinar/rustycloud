@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rustycloud_core::storage::upload;
-use rustycloud_core::{trash, users};
+use rustycloud_core::{shares, trash, users};
 use tracing::Instrument as _;
 
 use crate::AppState;
@@ -16,6 +16,7 @@ pub const STALE_UPLOAD_AGE: Duration = Duration::from_hours(24);
 /// cleanup finish first; the usage scan continues in the background.
 pub async fn startup(state: &AppState) {
     reconcile_trash(state).await;
+    check_share_links(state).await;
     cleanup_stale_uploads(state).await;
     remove_deleted_accounts(state).await;
     let s = state.clone();
@@ -62,6 +63,32 @@ pub async fn reconcile_trash(state: &AppState) {
         Ok(0) => {}
         Ok(n) => tracing::info!(count = n, "trash reconcile dropped entries"),
         Err(e) => tracing::warn!(error = %e, "trash reconcile failed"),
+    }
+}
+
+/// Marks share links whose item is gone, or of the other kind, unavailable: changes made on
+/// disk while the server was stopped, or a crash between a rename and its commit (spec 008
+/// research R9).
+pub async fn check_share_links(state: &AppState) {
+    let result: rustycloud_core::Result<usize> = async {
+        let now = state.clock.now();
+        let mut lost = 0;
+        for share in shares::all(&state.pool).await? {
+            let Some(owner) = users::get(&state.pool, share.user_id).await? else {
+                continue;
+            };
+            let store = state.store(&owner).await?;
+            if !shares::check_item(&store, &share, now).await? {
+                lost += 1;
+            }
+        }
+        Ok(lost)
+    }
+    .await;
+    match result {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "share links whose item is gone"),
+        Err(e) => tracing::warn!(error = %e, "share link check failed"),
     }
 }
 
@@ -121,6 +148,11 @@ pub async fn hourly_jobs(state: &AppState) {
         Ok(0) => {}
         Ok(n) => tracing::info!(count = n, "purged expired sessions"),
         Err(e) => tracing::warn!(error = %e, "session purge failed"),
+    }
+    match shares::purge_expired_unlocks(&state.pool, now).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "purged expired share unlocks"),
+        Err(e) => tracing::warn!(error = %e, "share unlock purge failed"),
     }
     state.throttles.prune();
 }

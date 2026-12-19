@@ -13,4 +13,10 @@ cloud.example.com {
 
 	# Caddy sets no request-body limit by default, so multi-gigabyte uploads pass through.
 	# rustycloud sets its own security headers (CSP, nosniff, frame options); nothing to add.
+
+	# Public share links carry their secret in the path (/s/<secret>). Caddy writes no access
+	# log unless you add a `log` directive; if you do, this keeps share links out of it
+	# (`log_skip` needs Caddy 2.8 or newer).
+	@share_links path /s/* /api/v1/public/s/*
+	log_skip @share_links
 }

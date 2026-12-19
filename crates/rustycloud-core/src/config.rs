@@ -29,6 +29,28 @@ pub struct Config {
     pub trusted_proxies: Vec<IpNet>,
     #[serde(default)]
     pub log: LogConfig,
+    #[serde(default)]
+    pub sharing: SharingConfig,
+}
+
+/// Public share links (spec 008 research R14).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SharingConfig {
+    /// When false, no links can be created and existing links stop working until it is turned
+    /// back on. Link settings are kept.
+    #[serde(default = "default_true")]
+    pub public_links: bool,
+}
+
+impl Default for SharingConfig {
+    fn default() -> Self {
+        Self { public_links: true }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +85,7 @@ impl Default for Config {
             public_url: None,
             trusted_proxies: Vec::new(),
             log: LogConfig::default(),
+            sharing: SharingConfig::default(),
         }
     }
 }
@@ -312,6 +335,40 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("lisen"), "{err}");
+            Ok(())
+        });
+    }
+
+    // Spec 008 research R14.
+    #[test]
+    fn sharing_switch() {
+        Jail::expect_with(|_| {
+            assert!(
+                Config::from_figment(&figment(None))
+                    .unwrap()
+                    .sharing
+                    .public_links
+            );
+            Ok(())
+        });
+        Jail::expect_with(|jail| {
+            jail.create_file("c.toml", "[sharing]\npublic_links = false")?;
+            let c = Config::load(Some(Path::new("c.toml"))).unwrap();
+            assert!(!c.sharing.public_links);
+            Ok(())
+        });
+        Jail::expect_with(|jail| {
+            jail.set_env("RUSTYCLOUD_SHARING__PUBLIC_LINKS", "false");
+            let c = Config::from_figment(&figment(None)).unwrap();
+            assert!(!c.sharing.public_links);
+            Ok(())
+        });
+        Jail::expect_with(|jail| {
+            jail.create_file("c.toml", "[sharing]\npublic_link = false")?;
+            let err = Config::load(Some(Path::new("c.toml")))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("public_link"), "{err}");
             Ok(())
         });
     }
