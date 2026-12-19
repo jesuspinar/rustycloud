@@ -7,7 +7,7 @@
 [![Rust 1.94+](https://img.shields.io/badge/Rust-1.94%2B-b7410e?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Docker image](https://img.shields.io/badge/ghcr.io-rustycloud-2496ed?style=flat-square&logo=docker&logoColor=white)](https://github.com/jesuspinar/rustycloud/pkgs/container/rustycloud)
 [![WebDAV](https://img.shields.io/badge/WebDAV-supported-4c9a2a?style=flat-square)](#connect-a-webdav-client)
-![Version](https://img.shields.io/badge/version-0.1.0-555?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.1-555?style=flat-square)
 
 [Features](#features) • [Screenshots](#screenshots) • [Get started](#get-started) • [Configuration](#configuration) • [Development](#development)
 
@@ -160,6 +160,7 @@ overriding the one before. The file is `--config <FILE>`, else `$RUSTYCLOUD_CONF
 | `trusted_proxies` | `RUSTYCLOUD_TRUSTED_PROXIES='["127.0.0.1"]'` | `[]` | Reverse proxies whose `X-Forwarded-For` is trusted (IPs or CIDRs) |
 | `log.level` | `RUSTYCLOUD_LOG__LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `log.format` | `RUSTYCLOUD_LOG__FORMAT` | `text` | `text` or `json` |
+| `sharing.public_links` | `RUSTYCLOUD_SHARING__PUBLIC_LINKS` | `true` | Allow public share links; `false` disables creating them and stops existing links (their settings are kept) |
 
 ```toml
 # rustycloud.toml
@@ -228,7 +229,7 @@ scripts/litmus.sh                            # WebDAV conformance against a temp
 - **Binaries**: `nix build .#x86_64-linux-musl` and `nix build .#aarch64-linux-musl` each give one
   statically linked executable with the web UI inside, attached to the GitHub release.
   `nix build` alone builds for the current machine.
-- **Container images**: pushing a version tag (`git tag v0.1.0 && git push origin v0.1.0`)
+- **Container images**: pushing a version tag (`git tag v0.1.1 && git push origin v0.1.1`)
   runs `.github/workflows/release-image.yml`, which builds both architectures and publishes
   `ghcr.io/jesuspinar/rustycloud:<version>` and `:latest` with the job's own short-lived token.
   The tag must match the version in `Cargo.toml`. Run `scripts/docker-smoke.sh` first. The
@@ -254,7 +255,7 @@ Design documents for v1: [spec](specs/001-personal-cloud-mvp/spec.md) ·
 [web API](specs/001-personal-cloud-mvp/contracts/openapi.yaml) ·
 [WebDAV](specs/001-personal-cloud-mvp/contracts/webdav.md) ·
 [validation walkthrough](specs/001-personal-cloud-mvp/quickstart.md). Later features (phone
-layout, dark mode, viewer, Docker, editor, offline edits) each have their own folder in
+layout, dark mode, viewer, Docker, editor, offline edits, public links) each have their own folder in
 [`specs/`](specs/).
 
 ## License

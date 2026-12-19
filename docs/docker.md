@@ -7,7 +7,7 @@ other 64-bit ARM boards) under one name:
 
 ```text
 ghcr.io/jesuspinar/rustycloud:latest     newest stable release
-ghcr.io/jesuspinar/rustycloud:0.1.0      one exact version
+ghcr.io/jesuspinar/rustycloud:0.1.1      one exact version
 ```
 
 There are two ways to run it:
@@ -130,7 +130,7 @@ upgrades can then replace it with a newer version, and your `.env` keeps working
 | `DOMAIN` | **required** | The name people use, without `https://`. Without it, `docker compose up` stops with `required variable DOMAIN is missing a value` |
 | `ACME_EMAIL` | none | Email for certificate expiry notices |
 | `DATA_LOCATION` | `rustycloud-data` | A volume name, or a folder such as `/srv/rustycloud` (owned by `PUID:PGID`) |
-| `IMAGE_TAG` | `latest` | The rustycloud version, for example `0.1.0` |
+| `IMAGE_TAG` | `latest` | The rustycloud version, for example `0.1.1` |
 | `PUID`, `PGID` | `10001` | User and group rustycloud runs as. Change them only together with a folder in `DATA_LOCATION` owned by them |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_FORMAT` | `text` | `text`, or `json` for log collectors |
@@ -164,8 +164,8 @@ and start it again with the same command and volume.
 The new version updates the database by itself on startup. There are no manual steps between
 releases.
 
-To upgrade only when you choose, use a version instead of `latest`: `IMAGE_TAG=0.1.0` in
-`.env`, or `ghcr.io/jesuspinar/rustycloud:0.1.0` with `docker run`. Change it to upgrade.
+To upgrade only when you choose, use a version instead of `latest`: `IMAGE_TAG=0.1.1` in
+`.env`, or `ghcr.io/jesuspinar/rustycloud:0.1.1` with `docker run`. Change it to upgrade.
 
 To update the compose file itself, download it again over the old one. Your `.env` stays as it
 is.
